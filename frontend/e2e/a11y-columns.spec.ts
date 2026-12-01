@@ -31,7 +31,9 @@ async function createVm(page: Page, name: string) {
   await page.getByLabel('Memory GB').fill('8');
   await page.locator('#criticality').selectOption('high');
   await page.getByRole('button', { name: 'Save VM' }).click();
-  await expect(page).toHaveURL(/\/inventory\/[^/]+$/);
+  // `/inventory/new` also matches `/inventory/<segment>`; wait for the saved VM's detail URL so
+  // the next navigation cannot abort the in-flight create request.
+  await expect(page).toHaveURL(/\/inventory\/(?!new$)[^/]+$/);
 }
 
 test('CPU and RAM are separate columns whose visibility persists server-side', async ({ page }) => {
@@ -62,6 +64,7 @@ test('CPU and RAM are separate columns whose visibility persists server-side', a
 
 test('inline edit works from the keyboard and Escape cancels', async ({ page }) => {
   await loginAsAdmin(page);
+  await createVm(page, `a11y-edit-${Date.now()}`);
   await page.goto('/inventory');
   const cell = page.locator('[data-testid="cell-criticality"]').first();
   await cell.getByRole('button').focus();
