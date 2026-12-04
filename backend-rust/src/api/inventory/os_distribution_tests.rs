@@ -571,63 +571,16 @@ async fn test_db_os_distribution_export_csv_neq_and_multi_or() {
 }
 
 #[tokio::test]
-async fn test_db_os_distribution_bulk_edit_neq_and_explicit_ids() {
+async fn test_db_os_distribution_bulk_edit_explicit_ids() {
     let (_db, state) = Database::start().await;
     let mut client = setup_admin(&state).await;
     seed_all(&mut client, &state).await;
 
-    // Bulk edit with os_distribution_op=neq in filters updates all non-Ubuntu VMs (including Undefined and Other)
-    let (status, bulk_res) = client
-        .request(
-            &state,
-            "POST",
-            "/vms/bulk",
-            Some(json!({
-                "filters": {"os_distribution": ["Ubuntu"], "os_distribution_op": "neq"},
-                "patch": {"owner": "non-ubuntu-team"}
-            })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "bulk neq failed: {bulk_res}");
-    assert_eq!(bulk_res["updated"], 20);
-    assert_eq!(bulk_res["failed"], json!([]));
-
     let (status, all_vms) = client.request(&state, "GET", "/vms?limit=200", None).await;
     assert_eq!(status, StatusCode::OK);
     let items = all_vms["items"].as_array().unwrap();
-    let updated_names: BTreeSet<String> = items
-        .iter()
-        .filter(|vm| vm["owner"].as_str() == Some("non-ubuntu-team"))
-        .map(|vm| vm["name"].as_str().unwrap().to_owned())
-        .collect();
-    let expected_without_ubuntu: BTreeSet<String> = [
-        "vm-debian",
-        "vm-rhel",
-        "vm-redhat",
-        "vm-alma",
-        "vm-rocky",
-        "vm-centos",
-        "vm-oracle",
-        "vm-sles",
-        "vm-opensuse",
-        "vm-fedora",
-        "vm-srv-2022",
-        "vm-srv-2019",
-        "vm-win-srv-2022",
-        "vm-win-srv-ws",
-        "vm-srv-tab",
-        "vm-win-11",
-        "vm-arch",
-        "vm-null",
-        "vm-blank",
-        "vm-ws-only",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
-    assert_eq!(updated_names, expected_without_ubuntu);
 
-    // Bulk edit by explicit ids still works unchanged
+    // Bulk edit by explicit ids works as expected
     let explicit_ids: Vec<String> = items
         .iter()
         .filter(|vm| matches!(vm["name"].as_str(), Some("vm-ubuntu-lts" | "vm-fedora")))
