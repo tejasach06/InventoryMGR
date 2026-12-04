@@ -303,3 +303,139 @@ async fn test_db_os_distribution_validation_and_case_insensitivity() {
         ])
     );
 }
+
+#[tokio::test]
+async fn test_db_os_distribution_export_csv_filters_by_bucket() {
+    let (_db, state) = Database::start().await;
+    let mut client = setup_admin(&state).await;
+    seed_all(&mut client, &state).await;
+
+    let (status, bytes) = client
+        .request_raw(&state, "GET", "/vms/export?os_distribution=Ubuntu", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let mut reader = csv::Reader::from_reader(bytes.as_slice());
+    let headers = reader.headers().unwrap().clone();
+    let name_idx = headers.iter().position(|h| h == "name").unwrap();
+
+    let exported_names: BTreeSet<String> = reader
+        .records()
+        .map(|rec| rec.unwrap()[name_idx].to_owned())
+        .collect();
+    assert_eq!(
+        exported_names,
+        BTreeSet::from([
+            "vm-ubuntu-lts".into(),
+            "vm-ubuntu-upper".into(),
+            "vm-ubuntu-ws".into(),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn test_db_os_distribution_bulk_edit_and_invalid_filter() {
+    let (_db, state) = Database::start().await;
+    let mut client = setup_admin(&state).await;
+    seed_all(&mut client, &state).await;
+
+    // Invalid filter value in bulk is rejected
+    let (status, err) = client
+        .request(
+            &state,
+            "POST",
+            "/vms/bulk",
+            Some(json!({
+                "filters": {"os_distribution": ["bsd"]},
+                "patch": {"owner": "ubuntu-team"}
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        err["detail"][0]["loc"],
+        json!(["body", "filters", "os_distribution", 0])
+    );
+
+    // Valid bulk filter updates only Ubuntu VMs
+    let (status, bulk_res) = client
+        .request(
+            &state,
+            "POST",
+            "/vms/bulk",
+            Some(json!({
+                "filters": {"os_distribution": ["Ubuntu"]},
+                "patch": {"owner": "ubuntu-team"}
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bulk_res["updated"], 3);
+    assert_eq!(bulk_res["failed"], json!([]));
+
+    let (status, all_vms) = client.request(&state, "GET", "/vms?limit=200", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let updated_names: BTreeSet<String> = all_vms["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|vm| vm["owner"].as_str() == Some("ubuntu-team"))
+        .map(|vm| vm["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        updated_names,
+        BTreeSet::from([
+            "vm-ubuntu-lts".into(),
+            "vm-ubuntu-upper".into(),
+            "vm-ubuntu-ws".into(),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn test_db_os_distribution_facet_auth_viewer_and_unauthenticated() {
+    let (_db, state) = Database::start().await;
+    let mut admin = setup_admin(&state).await;
+    create_vm(&mut admin, &state, "auth-ubuntu", Some("Ubuntu 22.04 LTS"), Some("linux")).await;
+
+    // Unauthenticated rejected, same as /vms/owners
+    let mut anon = Browser::default();
+    let (owners_status, _) = anon.request(&state, "GET", "/vms/owners", None).await;
+    let (dist_status, _) = anon.request(&state, "GET", "/vms/os-distributions", None).await;
+    assert_eq!(owners_status, StatusCode::UNAUTHORIZED);
+    assert_eq!(dist_status, StatusCode::UNAUTHORIZED);
+
+    // Create viewer user and log in
+    let (status, _) = admin
+        .request(
+            &state,
+            "POST",
+            "/users",
+            Some(json!({
+                "email": "viewer@example.com",
+                "password": "viewer-password",
+                "role": "viewer"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let mut viewer = Browser::default();
+    let (status, _) = viewer
+        .request(
+            &state,
+            "POST",
+            "/auth/login",
+            Some(json!({"email": "viewer@example.com", "password": "viewer-password"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (owners_status, _) = viewer.request(&state, "GET", "/vms/owners", None).await;
+    let (dist_status, dist_body) = viewer
+        .request(&state, "GET", "/vms/os-distributions", None)
+        .await;
+    assert_eq!(owners_status, StatusCode::OK);
+    assert_eq!(dist_status, StatusCode::OK);
+    assert_eq!(dist_body, json!(["Ubuntu"]));
+}
