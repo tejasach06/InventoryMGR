@@ -9,7 +9,7 @@ use std::{process::Command, sync::Arc, time::{Duration, Instant}};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-struct Database(String);
+pub(super) struct Database(String);
 impl Database {
     fn command(args: &[&str]) -> String {
         let result = Command::new("podman")
@@ -53,7 +53,7 @@ impl Database {
         (database, pool, url)
     }
 
-    async fn start() -> (Self, AppState) {
+    pub(super) async fn start() -> (Self, AppState) {
         let (database, pool, url) = Self::start_raw().await;
         crate::db::migrate(&pool).await.unwrap();
         let state = AppState {
@@ -84,13 +84,19 @@ impl Drop for Database {
 }
 
 #[derive(Default, Clone)]
-struct Browser {
+pub(super) struct Browser {
     cookie: String,
     csrf: String,
 }
 
 impl Browser {
-    async fn request(&mut self, state: &AppState, method: &str, path: &str, payload: Option<Value>) -> (StatusCode, Value) {
+    pub(super) async fn request_raw(
+        &mut self,
+        state: &AppState,
+        method: &str,
+        path: &str,
+        payload: Option<Value>,
+    ) -> (StatusCode, Vec<u8>) {
         let app = crate::api::auth::router()
             .merge(crate::api::accounts::router())
             .merge(crate::api::inventory::router())
@@ -120,6 +126,17 @@ impl Browser {
             self.cookie = cookies.join("; ");
         }
         let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        (status, body.to_vec())
+    }
+
+    pub(super) async fn request(
+        &mut self,
+        state: &AppState,
+        method: &str,
+        path: &str,
+        payload: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let (status, body) = self.request_raw(state, method, path, payload).await;
         (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
     }
 }
