@@ -56,20 +56,26 @@ pub fn is_valid(name: &str) -> bool {
     canonical(name).is_some()
 }
 
+const SQL_TRIMMED: &str = r"btrim(coalesce(v.os_distribution,''), E' \t\r\n')";
+
+fn trim_ws(s: &str) -> &str {
+    s.trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
+}
+
 fn any_pattern_sql<'a>(patterns: impl IntoIterator<Item = &'a &'static str>) -> String {
     patterns
         .into_iter()
-        .map(|p| format!("btrim(coalesce(v.os_distribution,'')) ILIKE '{p}'"))
+        .map(|p| format!("{SQL_TRIMMED} ILIKE '{p}'"))
         .collect::<Vec<_>>()
         .join(" OR ")
 }
 
 pub fn predicate(bucket: Bucket) -> String {
     match bucket {
-        Bucket::Undefined => "btrim(coalesce(v.os_distribution,''))=''".into(),
+        Bucket::Undefined => format!("{SQL_TRIMMED}=''"),
         Bucket::Other => {
             let all = any_pattern_sql(RULES.iter().flat_map(|(_, _, ps)| *ps));
-            format!("btrim(coalesce(v.os_distribution,''))<>'' AND NOT ({all})")
+            format!("{SQL_TRIMMED}<>'' AND NOT ({all})")
         }
         _ => {
             let idx = RULES.iter().position(|(b, _, _)| *b == bucket).unwrap();
@@ -100,7 +106,7 @@ pub fn facet_values(rows: impl IntoIterator<Item = Option<String>>) -> Vec<&'sta
 }
 
 pub fn bucket_of(raw: Option<&str>) -> Bucket {
-    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(s) = raw.map(trim_ws).filter(|s| !s.is_empty()) else {
         return Bucket::Undefined;
     };
     let lower = s.to_lowercase();
@@ -179,24 +185,48 @@ mod tests {
     }
 
     #[test]
+    fn bucket_of_trims_only_ascii_space_tab_cr_lf() {
+        assert_eq!(
+            bucket_of(Some("\tServer 2022 Datacenter\r\n")),
+            Bucket::WindowsServer
+        );
+        assert_eq!(bucket_of(Some(" \t\r\n ")), Bucket::Undefined);
+        assert_eq!(bucket_of(Some("\u{00A0}")), Bucket::Other);
+    }
+
+    #[test]
+    fn predicate_trims_explicit_whitespace_set() {
+        assert_eq!(
+            predicate(Bucket::Ubuntu),
+            r"btrim(coalesce(v.os_distribution,''), E' \t\r\n') ILIKE '%ubuntu%'"
+        );
+        assert_eq!(
+            predicate(Bucket::Undefined),
+            r"btrim(coalesce(v.os_distribution,''), E' \t\r\n')=''"
+        );
+        assert!(predicate(Bucket::Other)
+            .starts_with(r"btrim(coalesce(v.os_distribution,''), E' \t\r\n')<>'' AND NOT ("));
+    }
+
+    #[test]
     fn predicate_enforces_first_match_wins_and_null_safety() {
         let ubuntu = predicate(Bucket::Ubuntu);
-        assert!(ubuntu.contains("btrim(coalesce(v.os_distribution,'')) ILIKE '%ubuntu%'"));
+        assert!(ubuntu.contains(r"btrim(coalesce(v.os_distribution,''), E' \t\r\n') ILIKE '%ubuntu%'"));
         assert!(!ubuntu.contains("AND NOT"));
 
         let windows = predicate(Bucket::Windows);
-        assert!(windows.contains("btrim(coalesce(v.os_distribution,'')) ILIKE '%windows%'"));
+        assert!(windows.contains(r"btrim(coalesce(v.os_distribution,''), E' \t\r\n') ILIKE '%windows%'"));
         assert!(windows.contains("AND NOT ("));
         assert!(windows.contains("'%windows server%'"));
         assert!(windows.contains("'server 20%'"));
 
         assert_eq!(
             predicate(Bucket::Undefined),
-            "btrim(coalesce(v.os_distribution,''))=''"
+            r"btrim(coalesce(v.os_distribution,''), E' \t\r\n')=''"
         );
 
         let other = predicate(Bucket::Other);
-        assert!(other.contains("btrim(coalesce(v.os_distribution,''))<>''"));
+        assert!(other.contains(r"btrim(coalesce(v.os_distribution,''), E' \t\r\n')<>''"));
         assert!(other.contains("AND NOT ("));
         assert!(other.contains("'%ubuntu%'"));
         assert!(other.contains("'%windows%'"));
