@@ -181,3 +181,125 @@ async fn test_db_os_distribution_facet_order_and_empty_db() {
         ])
     );
 }
+
+#[tokio::test]
+async fn test_db_os_distribution_multi_eq_and_os_family_and() {
+    let (_db, state) = Database::start().await;
+    let mut client = setup_admin(&state).await;
+    seed_all(&mut client, &state).await;
+
+    // Multi-value eq is OR
+    let (status, body) = client
+        .request(
+            &state,
+            "GET",
+            "/vms?limit=200&os_distribution=Ubuntu&os_distribution=Fedora",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        item_names(&body),
+        BTreeSet::from([
+            "vm-ubuntu-lts".into(),
+            "vm-ubuntu-upper".into(),
+            "vm-ubuntu-ws".into(),
+            "vm-fedora".into(),
+        ])
+    );
+
+    // Combined with os_family is AND (vm-ubuntu-upper and vm-ubuntu-ws have os_family=None; vm-win-11 has windows)
+    let (status, body) = client
+        .request(
+            &state,
+            "GET",
+            "/vms?limit=200&os_distribution=Ubuntu&os_distribution=Windows&os_family=linux",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(item_names(&body), BTreeSet::from(["vm-ubuntu-lts".into()]));
+}
+
+#[tokio::test]
+async fn test_db_os_distribution_neq_keeps_undefined_and_other() {
+    let (_db, state) = Database::start().await;
+    let mut client = setup_admin(&state).await;
+    seed_all(&mut client, &state).await;
+
+    // neq Ubuntu drops Ubuntu rows and keeps Undefined + Other + all other buckets
+    let (status, body) = client
+        .request(
+            &state,
+            "GET",
+            "/vms?limit=200&os_distribution=Ubuntu&os_distribution_op=neq",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let expected_without_ubuntu: BTreeSet<String> = [
+        "vm-debian",
+        "vm-rhel",
+        "vm-redhat",
+        "vm-alma",
+        "vm-rocky",
+        "vm-centos",
+        "vm-oracle",
+        "vm-sles",
+        "vm-opensuse",
+        "vm-fedora",
+        "vm-srv-2022",
+        "vm-srv-2019",
+        "vm-win-srv-2022",
+        "vm-win-srv-ws",
+        "vm-win-11",
+        "vm-arch",
+        "vm-null",
+        "vm-blank",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    assert_eq!(item_names(&body), expected_without_ubuntu);
+
+    // neq Undefined drops NULL and blank rows
+    let (status, body) = client
+        .request(
+            &state,
+            "GET",
+            "/vms?limit=200&os_distribution=Undefined&os_distribution_op=neq",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let names = item_names(&body);
+    assert!(!names.contains("vm-null"));
+    assert!(!names.contains("vm-blank"));
+    assert!(names.contains("vm-arch"));
+    assert!(names.contains("vm-ubuntu-lts"));
+    assert_eq!(names.len(), 19);
+}
+
+#[tokio::test]
+async fn test_db_os_distribution_validation_and_case_insensitivity() {
+    let (_db, state) = Database::start().await;
+    let mut client = setup_admin(&state).await;
+    seed_all(&mut client, &state).await;
+
+    let (status, err) = client.request(&state, "GET", "/vms?os_distribution=bsd", None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err["detail"][0]["loc"], json!(["query", "os_distribution", 0]));
+
+    let (status, body) = client
+        .request(&state, "GET", "/vms?limit=200&os_distribution=ubuntu", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        item_names(&body),
+        BTreeSet::from([
+            "vm-ubuntu-lts".into(),
+            "vm-ubuntu-upper".into(),
+            "vm-ubuntu-ws".into(),
+        ])
+    );
+}
