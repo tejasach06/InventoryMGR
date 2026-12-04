@@ -64,6 +64,7 @@ export function FilterDrawer({
   const nodesQuery = useQuery({ queryKey: ['vm-nodes'], queryFn: dynamicFetchers.node, staleTime: 60_000 });
   const tagsQuery = useQuery({ queryKey: ['vm-tags'], queryFn: dynamicFetchers.tag, staleTime: 60_000 });
   const applicationsQuery = useQuery({ queryKey: ['vm-applications'], queryFn: dynamicFetchers.application, staleTime: 60_000 });
+  const osDistributionsQuery = useQuery({ queryKey: ['vm-os-distributions'], queryFn: dynamicFetchers.os_distribution, staleTime: 60_000 });
 
   const dynamicResults: Record<DynamicFilterName, { options: string[]; isLoading: boolean; isError: boolean }> = {
     owner: { options: ownersQuery.data ?? [], isLoading: ownersQuery.isLoading, isError: ownersQuery.isError },
@@ -71,6 +72,7 @@ export function FilterDrawer({
     node: { options: nodesQuery.data ?? [], isLoading: nodesQuery.isLoading, isError: nodesQuery.isError },
     tag: { options: tagsQuery.data ?? [], isLoading: tagsQuery.isLoading, isError: tagsQuery.isError },
     application: { options: applicationsQuery.data ?? [], isLoading: applicationsQuery.isLoading, isError: applicationsQuery.isError },
+    os_distribution: { options: osDistributionsQuery.data ?? [], isLoading: osDistributionsQuery.isLoading, isError: osDistributionsQuery.isError },
   };
 
   function setField(name: AdvancedFilterName, values: string[]) {
