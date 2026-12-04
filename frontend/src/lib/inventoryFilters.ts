@@ -9,6 +9,7 @@ export const advancedFilterNames = [
   'monitoring_enabled',
   'node',
   'os_family',
+  'os_distribution',
   'owner',
   'pmp_enabled',
   'tag',
