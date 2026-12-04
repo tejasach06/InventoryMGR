@@ -39,7 +39,6 @@ beforeEach(() => {
   vi.spyOn(vmsApi, 'listVmNodes').mockResolvedValue(['node-1']);
   vi.spyOn(vmsApi, 'listVmTags').mockResolvedValue(['web']);
   vi.spyOn(vmsApi, 'listVmApplications').mockResolvedValue(['app-1']);
-  vi.spyOn(vmsApi, 'listVmOsDistributions').mockResolvedValue(['Ubuntu', 'Windows Server']);
 });
 
 afterEach(() => {
