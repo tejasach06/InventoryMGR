@@ -59,7 +59,7 @@ pub fn is_valid(name: &str) -> bool {
 fn any_pattern_sql<'a>(patterns: impl IntoIterator<Item = &'a &'static str>) -> String {
     patterns
         .into_iter()
-        .map(|p| format!("coalesce(v.os_distribution,'') ILIKE '{p}'"))
+        .map(|p| format!("btrim(coalesce(v.os_distribution,'')) ILIKE '{p}'"))
         .collect::<Vec<_>>()
         .join(" OR ")
 }
@@ -147,6 +147,7 @@ mod tests {
         assert_eq!(bucket_of(Some("Arch Linux")), Bucket::Other);
         assert_eq!(bucket_of(Some("UBUNTU 24.04")), Bucket::Ubuntu);
         assert_eq!(bucket_of(Some("server 2022 datacenter")), Bucket::WindowsServer);
+        assert_eq!(bucket_of(Some("  Server 2022 Datacenter")), Bucket::WindowsServer);
     }
 
     #[test]
@@ -180,11 +181,11 @@ mod tests {
     #[test]
     fn predicate_enforces_first_match_wins_and_null_safety() {
         let ubuntu = predicate(Bucket::Ubuntu);
-        assert!(ubuntu.contains("coalesce(v.os_distribution,'') ILIKE '%ubuntu%'"));
+        assert!(ubuntu.contains("btrim(coalesce(v.os_distribution,'')) ILIKE '%ubuntu%'"));
         assert!(!ubuntu.contains("AND NOT"));
 
         let windows = predicate(Bucket::Windows);
-        assert!(windows.contains("coalesce(v.os_distribution,'') ILIKE '%windows%'"));
+        assert!(windows.contains("btrim(coalesce(v.os_distribution,'')) ILIKE '%windows%'"));
         assert!(windows.contains("AND NOT ("));
         assert!(windows.contains("'%windows server%'"));
         assert!(windows.contains("'server 20%'"));
