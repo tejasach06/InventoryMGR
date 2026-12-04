@@ -110,7 +110,6 @@ const chipTypeOverrides: Partial<Record<AdvancedFilterName, 'environment' | 'pla
   platform: 'platform',
   environment: 'environment',
   os_family: 'os_family',
-  os_distribution: 'os_family',
 };
 
 /** Semantic colour family a chip should use; anything unmapped falls back to status. */
