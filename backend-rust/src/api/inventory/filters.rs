@@ -1,6 +1,6 @@
 use serde_json::{json,Value};
 use sqlx::{Postgres,QueryBuilder};
-use super::resource::{validate,VM,Resource,issue,coerce_bool};
+use super::{os_distribution,resource::{validate,VM,Resource,issue,coerce_bool}};
 use crate::api::deps::ApiError;
 use crate::api::inventory_alerts::{INVENTORY, duplicate_ip_networks, duplicate_ip_predicate};
 use std::collections::BTreeMap;
@@ -20,11 +20,15 @@ pub fn check_filter_enum(key:&str,value:&str)->Result<(),ApiError>{
         if ["linux","windows","undefined"].contains(&value){return Ok(());}
         let expected="'linux', 'windows' or 'undefined'";let mut e=issue(vec![json!("body"),json!(key)],"enum",format!("Input should be {expected}"),&json!(value));e["ctx"]=json!({"expected":expected});return Err(ApiError::validation(vec![e]));
     }
+    if key=="os_distribution"{
+        if os_distribution::is_valid(value){return Ok(());}
+        let expected=os_distribution::ordered_names().map(|(_,n)|format!("'{n}'")).collect::<Vec<_>>().join(", ");let mut e=issue(vec![json!("body"),json!(key)],"enum",format!("Input should be {expected}"),&json!(value));e["ctx"]=json!({"expected":expected});return Err(ApiError::validation(vec![e]));
+    }
     let field=if key=="ip_role"{"role"}else{key};let r=Resource{table:"bulk",fields:if key=="ip_role"{"role"}else{VM.fields},..VM};validate(r,json!({field:value}),false)?;Ok(())
 }
 pub fn validate_query(p:&Params)->Result<(),ApiError>{
  let mut errors=Vec::new();
- for key in ["platform","status","environment","criticality","os_family","ip_role"]{if let Some(values)=p.get(key){for(i,s)in values.iter().enumerate(){
+ for key in ["platform","status","environment","criticality","os_family","os_distribution","ip_role"]{if let Some(values)=p.get(key){for(i,s)in values.iter().enumerate(){
   if let Err(e)=check_filter_enum(key,s){if let Some(Value::Array(es))=e.detail{for mut e in es{e["loc"]=json!(["query",key,i]);errors.push(e);}}}
  }}}
  for key in ["monitoring_enabled","pmp_enabled","shutdown_stale","decommission_overdue","missing_ip","duplicate_ip","all"]{if let Err(e)=boolean(p,key){errors.extend(e.detail.unwrap().as_array().unwrap().iter().cloned());}}
@@ -43,6 +47,7 @@ pub fn validate_query(p:&Params)->Result<(),ApiError>{
 }
 pub fn apply(b:&mut QueryBuilder<Postgres>,p:&Params)->Result<(),ApiError>{
  for key in ["platform","status","environment","criticality","os_family","node","cluster"]{if let Some(values)=p.get(key).filter(|v|!v.is_empty()){for v in values {if ["platform","status","environment","criticality","os_family"].contains(&key){check_filter_enum(key,v)?;}}let op=first(p,&format!("{key}_op")).unwrap_or("eq");check_op(op)?;b.push(" AND (");let col=if key=="os_family"{format!("coalesce(v.{key}::text,'undefined')")}else{format!("v.{key}::text")};b.push(format!("{col} "));if op=="neq"{b.push("NOT ");}b.push("IN (");let mut s=b.separated(",");for v in values{s.push_bind(v.clone());}s.push_unseparated(")");if op=="neq"&&key!="os_family"{b.push(format!(" OR v.{key} IS NULL"));}b.push(")");}}
+ if let Some(values)=p.get("os_distribution").filter(|v|!v.is_empty()){let op=first(p,"os_distribution_op").unwrap_or("eq");check_op(op)?;b.push(" AND ");if op=="neq"{b.push("NOT ");}b.push("(");for(i,v)in values.iter().enumerate(){let bucket=os_distribution::canonical(v).ok_or_else(||check_filter_enum("os_distribution",v).unwrap_err())?;if i>0{b.push(" OR ");}b.push(format!("({})",os_distribution::predicate(bucket)));}b.push(")");}
  for key in ["monitoring_enabled","pmp_enabled"]{if let Some(v)=boolean(p,key)?{let op=first(p,&format!("{key}_op")).unwrap_or("eq");check_op(op)?;b.push(format!(" AND v.{key} {} ",if op=="neq"{"<>"}else{"="})).push_bind(v);}}
  if let Some(q)=first(p,"q").filter(|s|!s.is_empty()){b.push(" AND (");for(i,key)in ["name","cluster","owner","external_id","sr_id","os_distribution","os_version"].iter().enumerate(){if i>0{b.push(" OR ");}b.push(format!("lower(coalesce(v.{key},'')) LIKE ")).push_bind(format!("%{}%",q.trim().to_lowercase()));}b.push(" OR v.tags::text LIKE ").push_bind(format!("%{}%",q.trim()));b.push(" OR EXISTS(SELECT 1 FROM unnest(v.virtual_hosts) vh WHERE lower(vh) LIKE ").push_bind(format!("%{}%",q.trim().to_lowercase())).push(")");for(table,col)in[("vm_networks","ip_address"),("vm_applications","app_name")]{b.push(format!(" OR EXISTS(SELECT 1 FROM {table} x WHERE x.vm_id=v.id AND lower(x.{col}) LIKE ")).push_bind(format!("%{}%",q.trim().to_lowercase())).push(")");}b.push(")");}
  for key in ["owner","tag","application"]{if let Some(values)=p.get(key).filter(|v|!v.is_empty()){let op=first(p,&format!("{key}_op")).unwrap_or(if key=="application"{"contains"}else{"eq"});check_op(op)?;b.push(" AND ");if op=="neq"{b.push("NOT ");}b.push("(");for(i,value)in values.iter().enumerate(){if i>0{b.push(" OR ");}match key{"owner"=>{b.push("(");for(j,col)in["owner","business_owner","technical_owner"].iter().enumerate(){if j>0{b.push(" OR ");}b.push(format!("lower(coalesce(v.{col},'')) = ")).push_bind(value.trim().to_lowercase());}b.push(")");},"tag"=>{b.push("v.tags @> ").push_bind(json!([value.trim()]));},_=>{b.push("EXISTS(SELECT 1 FROM vm_applications a WHERE a.vm_id=v.id AND lower(a.app_name) ");b.push(if op=="contains"{"LIKE "}else{"= "});b.push_bind(if op=="contains"{format!("%{}%",value.trim().to_lowercase())}else{value.trim().to_lowercase()}).push(")");}}}b.push(")");}}
@@ -114,6 +119,11 @@ pub fn ordering(p:&Params)->Result<String,ApiError>{
  #[test]fn os_family_neq_sql_no_null_fallback(){let p=query(Some("os_family=linux&os_family_op=neq".into()));let mut b=QueryBuilder::new("SELECT 1 FROM vms v WHERE true");apply(&mut b,&p).unwrap();let sql=b.sql();assert!(sql.as_str().contains("coalesce(v.os_family"));assert!(sql.as_str().contains("NOT IN"));assert!(!sql.as_str().contains("IS NULL"));}
  #[test]fn os_family_mixed_with_undefined(){let p=query(Some("os_family=linux&os_family=undefined".into()));let mut b=QueryBuilder::new("SELECT 1 FROM vms v WHERE true");apply(&mut b,&p).unwrap();let sql=b.sql();assert!(sql.as_str().contains("coalesce(v.os_family"));}
  #[test]fn other_enum_neq_still_has_null_fallback(){let p=query(Some("status=running&status_op=neq".into()));let mut b=QueryBuilder::new("SELECT 1 FROM vms v WHERE true");apply(&mut b,&p).unwrap();let sql=b.sql();assert!(sql.as_str().contains("IS NULL"));}
+ #[test]fn os_distribution_valid_and_case_insensitive_accepted(){let p=query(Some("os_distribution=ubuntu&os_distribution=Windows+Server&os_distribution=Other&os_distribution=Undefined".into()));assert!(validate_query(&p).is_ok());}
+ #[test]fn os_distribution_invalid_rejected_in_query(){let p=query(Some("os_distribution=bsd".into()));let e=validate_query(&p).unwrap_err();let d=e.detail.unwrap();assert_eq!(d[0]["loc"],json!(["query","os_distribution",0]));}
+ #[test]fn os_distribution_eq_sql_includes_first_match_wins(){let p=query(Some("os_distribution=Ubuntu&os_distribution=Windows+Server".into()));let mut b=QueryBuilder::new("SELECT 1 FROM vms v WHERE true");apply(&mut b,&p).unwrap();let sql=b.sql();let s=sql.as_str();assert!(s.contains("coalesce(v.os_distribution,'') ILIKE '%ubuntu%'"));assert!(s.contains("'%windows server%'"));assert!(s.contains("'server 20%'"));assert!(s.contains("AND NOT ("));}
+ #[test]fn os_distribution_neq_sql_keeps_undefined_and_other(){let p=query(Some("os_distribution=Ubuntu&os_distribution_op=neq".into()));let mut b=QueryBuilder::new("SELECT 1 FROM vms v WHERE true");apply(&mut b,&p).unwrap();let sql=b.sql();let s=sql.as_str();assert!(s.contains(" AND NOT ("));assert!(s.contains("coalesce(v.os_distribution,'') ILIKE '%ubuntu%'"));}
+ #[test]fn os_distribution_mixed_with_undefined_and_other(){let p=query(Some("os_distribution=Ubuntu&os_distribution=Other&os_distribution=Undefined".into()));let mut b=QueryBuilder::new("SELECT 1 FROM vms v WHERE true");apply(&mut b,&p).unwrap();let sql=b.sql();let s=sql.as_str();assert!(s.contains("btrim(coalesce(v.os_distribution,''))=''"));assert!(s.contains("btrim(coalesce(v.os_distribution,''))<>''"));}
  #[test]fn vm_payload_undefined_os_family_rejected(){assert!(validate(VM,json!({"os_family":"undefined"}),false).is_err());}
  #[test]fn legacy_unknown_status_is_readable(){let p=query(Some("status=unknown".into()));assert!(validate_query(&p).is_ok());let mut b=QueryBuilder::new("SELECT 1 FROM vms v WHERE true");assert!(apply(&mut b,&p).is_ok());assert!(validate(VM,json!({"status":"unknown"}),false).is_err());}
  #[test]fn ordering_accepts_all_columns_in_both_directions(){

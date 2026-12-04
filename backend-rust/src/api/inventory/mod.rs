@@ -7,6 +7,7 @@ pub(crate) mod service;
 mod filters;
 pub(crate) mod export;
 mod bulk;
+pub(crate) mod os_distribution;
 use resource::*;
 use service::*;
 use filters::Params;
@@ -32,7 +33,7 @@ enum Choice { Owners, Clusters, Nodes, Applications, Tags }
 enum Order { Name, Requested }
 enum Selection { Ids(Vec<Uuid>), All, Filtered(Order) }
 pub fn router()->Router<AppState>{
- let mut router=Router::new().route("/vms",get(list_vms).post(create_vm)).route("/vms/export",get(export::export)).route("/vms/bulk",post(bulk)).route("/vms/suggestions",get(suggestions)).route("/vms/{id}/clone",post(clone_vm).layer(Extension(VM))).route("/vms/{id}",get(get_vm).patch(patch_vm).delete(delete_vm).layer(Extension(VM))).route("/vms/{id}/audit",get(audit_vm).layer(Extension(VM)));
+ let mut router=Router::new().route("/vms",get(list_vms).post(create_vm)).route("/vms/export",get(export::export)).route("/vms/bulk",post(bulk)).route("/vms/suggestions",get(suggestions)).route("/vms/os-distributions",get(os_distributions)).route("/vms/{id}/clone",post(clone_vm).layer(Extension(VM))).route("/vms/{id}",get(get_vm).patch(patch_vm).delete(delete_vm).layer(Extension(VM))).route("/vms/{id}/audit",get(audit_vm).layer(Extension(VM)));
  router = router.route("/vms/bulk-delete", post(bulk_delete_vms));
  for(path,kind)in[("/vms/owners",Choice::Owners),("/vms/clusters",Choice::Clusters),("/vms/nodes",Choice::Nodes),("/vms/applications",Choice::Applications),("/vms/tags",Choice::Tags)]{router=router.route(path,get(choices).layer(Extension(kind)));}
  for(path,r)in[("/clusters",CLUSTER),("/storage/arrays",ARRAY)]{router=router.route(path,get(list_parents).post(create_parent).layer(Extension(r)));router=router.route(&format!("{path}/{{id}}"),get(get_parent).patch(patch_parent).delete(delete_parent).layer(Extension(r)));}
@@ -170,6 +171,7 @@ async fn bulk_delete_vms(
     Ok(StatusCode::NO_CONTENT)
 }
 async fn choices(State(s):State<AppState>,_:Viewer,Extension(kind):Extension<Choice>)->Result<Json<Value>,ApiError>{let(keep_empty,sql)=match kind{Choice::Tags=>(false,"SELECT DISTINCT jsonb_array_elements_text(tags) AS value FROM vms ORDER BY value".to_owned()),Choice::Applications=>(false,"SELECT DISTINCT app_name AS value FROM vm_applications ORDER BY value".to_owned()),Choice::Owners=>(false,"SELECT DISTINCT owner AS value FROM vms WHERE owner IS NOT NULL ORDER BY value".to_owned()),Choice::Nodes=>(false,"SELECT DISTINCT node AS value FROM vms WHERE node IS NOT NULL ORDER BY value".to_owned()),Choice::Clusters=>(true,"SELECT DISTINCT cluster AS value FROM vms WHERE cluster IS NOT NULL ORDER BY value".to_owned())};let mut vals:Vec<String>=sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).fetch_all(&s.pool).await.map_err(db_error)?;if !keep_empty{vals.retain(|v|!v.is_empty());}Ok(Json(json!(vals)))}
+async fn os_distributions(State(s):State<AppState>,_:Viewer)->Result<Json<Value>,ApiError>{let rows:Vec<Option<String>>=sqlx::query_scalar("SELECT DISTINCT os_distribution FROM vms").fetch_all(&s.pool).await.map_err(db_error)?;Ok(Json(json!(os_distribution::facet_values(rows))))}
 async fn suggestions(State(s):State<AppState>,_:Viewer)->Result<Json<Value>,ApiError>{let mut v=json!({});for col in ["datacenter","os_distribution","os_version","business_owner","technical_owner","backup_location"]{let vals:Vec<String>=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT DISTINCT {col} FROM vms WHERE {col} IS NOT NULL AND {col}<>'' ORDER BY {col}"))).fetch_all(&s.pool).await.map_err(db_error)?;v[col]=json!(vals);}Ok(Json(v))}
 async fn list_parents(State(s):State<AppState>,_:Viewer,Extension(r):Extension<Resource>)->Result<Json<Value>,ApiError>{let mut c=s.pool.acquire().await.map_err(db_error)?;Ok(Json(json!(parent_list(&mut c,r).await?)))}
 async fn get_parent(State(s):State<AppState>,_:Viewer,Extension(r):Extension<Resource>,InventoryId(id):InventoryId)->Result<Json<Value>,ApiError>{let mut c=s.pool.acquire().await.map_err(db_error)?;Ok(Json(detail(&mut c,r,id).await?))}
