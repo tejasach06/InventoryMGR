@@ -73,6 +73,7 @@ export function ComboInput({
         value={raw}
         role="combobox"
         aria-expanded={listOpen}
+        aria-required={required || undefined}
         aria-controls={listId}
         aria-activedescendant={activeId}
         aria-autocomplete="list"

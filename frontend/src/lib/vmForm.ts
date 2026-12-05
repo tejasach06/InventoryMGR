@@ -15,8 +15,8 @@ const optionalText = z.string().transform((v) => {
 const requiredText = (label: string) =>
   z.string().transform((v) => v.trim()).pipe(z.string().min(1, `${label} is required.`));
 
-const nonNegativeInteger = (label: string) =>
-  z.coerce.number().int(`${label} must be a whole number.`).min(0, `${label} must be 0 or greater.`);
+const positiveInteger = (label: string) =>
+  z.coerce.number().int(`${label} must be a whole number.`).min(1, `${label} must be at least 1.`);
 
 const optionalDate = z.string().transform((v, ctx) => {
   const t = v.trim();
@@ -62,16 +62,17 @@ export const vmFormSchema = z.object({
   external_id: optionalText,
   sr_id: optionalText,
   status: z.enum(statuses, { error: 'Select a status.' }),
-  environment: z.enum(environments),
+  environment: z.enum(environments, { error: 'Select an environment.' }),
   criticality: z.enum(criticalities),
   vm_type: z.enum(vmTypes),
-  cpu_cores: nonNegativeInteger('CPU cores'),
-  memory_mb: z.coerce.number().min(0, 'Memory must be 0 or greater.').transform((gb) => Math.round(gb * 1024)),
+  cpu_cores: positiveInteger('CPU cores'),
+  memory_mb: z.coerce.number().min(1, 'Memory must be at least 1 GB.').transform((gb) => Math.round(gb * 1024)),
   os_family: z.union([z.literal(''), z.enum(['linux', 'windows'])]).transform((v) => (v === '' ? null : v)),
   os_distribution: optionalText,
   os_version: optionalText,
   owner: optionalText,
   business_owner: optionalText,
+  technical_owner: optionalText,
   pmp_enabled: z.boolean(),
   monitoring_enabled: z.boolean(),
   backup_enabled: z.boolean(),
@@ -104,7 +105,7 @@ export interface VmFormValues {
   external_id: string;
   sr_id: string;
   status: Vm['status'] | '';
-  environment: typeof environments[number];
+  environment: typeof environments[number] | '';
   criticality: typeof criticalities[number];
   vm_type: typeof vmTypes[number];
   cpu_cores: number | string;
@@ -114,6 +115,7 @@ export interface VmFormValues {
   os_version: string;
   owner: string;
   business_owner: string;
+  technical_owner: string;
   pmp_enabled: boolean;
   monitoring_enabled: boolean;
   backup_enabled: boolean;
@@ -137,10 +139,10 @@ export function splitList(value: string): string[] {
 export function emptyVmFormValues(): VmFormValues {
   return {
     name: '', virtual_hosts: [], platform: 'proxmox', datacenter: '', cluster: '',
-    node: '', external_id: '', sr_id: '', status: '', environment: 'production',
-    criticality: 'medium', vm_type: 'permanent', cpu_cores: 0, memory_mb: 0,
+    node: '', external_id: '', sr_id: '', status: '', environment: '',
+    criticality: 'medium', vm_type: 'permanent', cpu_cores: '', memory_mb: '',
     os_family: '', os_distribution: '', os_version: '',
-    owner: '', business_owner: '',
+    owner: '', business_owner: '', technical_owner: '',
     pmp_enabled: false,
     monitoring_enabled: false, backup_enabled: false, backup_location: '', ha_enabled: false,
     description: '', tags: '', last_patch_date: '', last_vuln_scan_date: '',
@@ -171,6 +173,7 @@ export function vmToFormValues(vm: Vm): VmFormValues {
     os_version: vm.os_version ?? '',
     owner: vm.owner ?? '',
     business_owner: vm.business_owner ?? '',
+    technical_owner: vm.technical_owner ?? '',
     pmp_enabled: vm.pmp_enabled,
     monitoring_enabled: vm.monitoring_enabled,
     backup_enabled: vm.backup_enabled,

@@ -198,7 +198,7 @@ describe('VmFormPage - IP Mappings', () => {
     expect(payload.ip_mappings).toEqual([]);
   });
 
-  it('unlinks mappings when a linked IP address is edited to prevent silently moving mappings', async () => {
+  it('keeps a mapping when its IP is edited, so reverting an edit does not lose the link', async () => {
     const vm = makeVm({
       networks: [
         { id: 'n1', vm_id: 'vm-1', ip_address: '203.0.113.1', role: 'public', sort_order: 0 },
@@ -216,9 +216,17 @@ describe('VmFormPage - IP Mappings', () => {
     const privInput = screen.getByLabelText('IP address 2');
     fireEvent.change(privInput, { target: { value: '10.0.0.99' } });
 
-    // The mapping should be unlinked for the changed address
-    const newCheckbox = screen.getByLabelText('Map 203.0.113.1 to 10.0.0.99');
-    expect(newCheckbox).not.toBeChecked();
+    // The mapping follows the edited row
+    expect(screen.getByLabelText('Map 203.0.113.1 to 10.0.0.99')).toBeChecked();
+
+    // Revert: still mapped to the original address
+    fireEvent.change(privInput, { target: { value: '10.0.0.1' } });
+    expect(screen.getByLabelText('Map 203.0.113.1 to 10.0.0.1')).toBeChecked();
+
+    // An emptied address drops its mapping
+    fireEvent.change(privInput, { target: { value: '' } });
+    fireEvent.change(privInput, { target: { value: '10.0.0.1' } });
+    expect(screen.getByLabelText('Map 203.0.113.1 to 10.0.0.1')).not.toBeChecked();
 
     fireEvent.click(screen.getByRole('button', { name: 'Save VM' }));
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
