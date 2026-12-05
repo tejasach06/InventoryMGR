@@ -47,34 +47,28 @@ describe('VmDetailPage - IP Mappings', () => {
     expect(screen.getAllByText('203.0.113.1').length).toBeGreaterThanOrEqual(2);
   });
 
-  it('routes linked edits through the VM form for linked addresses while keeping remove for unlinked', async () => {
+  it('offers no inline network editing; editors get an Edit in form link, viewers none', async () => {
     const vm = makeVm({
       networks: [
         { id: 'n1', vm_id: 'vm-1', ip_address: '203.0.113.1', role: 'public', sort_order: 0 },
-        { id: 'n2', vm_id: 'vm-1', ip_address: '10.0.0.1', role: 'private', sort_order: 1 },
         { id: 'n3', vm_id: 'vm-1', ip_address: '192.168.1.5', role: 'backup', sort_order: 2 },
       ],
-      ip_mappings: [
-        { public_ip: '203.0.113.1', private_ip: '10.0.0.1' },
-      ],
+      ip_mappings: [{ public_ip: '203.0.113.1', private_ip: '10.0.0.1' }],
     });
     vi.spyOn(vmsApi, 'getVm').mockResolvedValue(vm);
 
     renderWithProviders(<VmDetailPage />, { user: makeUser({ role: 'editor' }) });
     await screen.findByRole('heading', { name: vm.name });
 
-    // Linked rows (n1, n2) should have "Edit in form" links
-    const editInFormLinks = screen.getAllByRole('link', { name: 'Edit in form' });
-    expect(editInFormLinks.length).toBe(2);
-    for (const link of editInFormLinks) {
-      expect(link).toHaveAttribute('href', '/inventory/vm-1/edit');
-    }
-
-    // Linked rows should NOT have direct remove buttons
     expect(screen.queryByTitle('Remove 203.0.113.1')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('Remove 10.0.0.1')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Remove 192.168.1.5')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('IP address')).not.toBeInTheDocument();
+    const links = screen.getAllByRole('link', { name: 'Edit in form' });
+    for (const link of links) expect(link).toHaveAttribute('href', '/inventory/vm-1/edit');
 
-    // Unlinked backup IP (n3) still has the remove button
-    expect(screen.getByTitle('Remove 192.168.1.5')).toBeInTheDocument();
+    cleanup();
+    renderWithProviders(<VmDetailPage />, { user: makeUser({ role: 'viewer' }) });
+    await screen.findByRole('heading', { name: vm.name });
+    expect(screen.queryByRole('link', { name: 'Edit in form' })).not.toBeInTheDocument();
   });
 });

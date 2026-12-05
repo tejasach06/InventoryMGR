@@ -1,6 +1,6 @@
 'use client';
 
-import { Dispatch, FormEvent, SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
+import { Dispatch, FocusEvent, FormEvent, SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -36,13 +36,17 @@ function TextInput({ name, label, values, errors, onChange, required = false, ty
   const errorId = `${String(name)}-error`;
   const value = values[name];
   const isNumericOrDate = type === 'number' || type === 'date';
+  // Native date inputs render in the browser locale; the app shows ISO yyyy-mm-dd everywhere, so dates are plain text.
+  const isDate = type === 'date';
   return (
     <div>
       <label className={labelClass} htmlFor={String(name)}>{label}{required && <span aria-hidden="true"> *</span>}</label>
-      <input className={cn(inputClass, isNumericOrDate && 'tech tabular-nums')} id={String(name)} name={String(name)} type={type}
+      <input className={cn(inputClass, isNumericOrDate && 'tech tabular-nums')} id={String(name)} name={String(name)} type={isDate ? 'text' : type}
+        placeholder={isDate ? 'yyyy-mm-dd' : undefined}
         value={typeof value === 'boolean' ? '' : value}
         onChange={(e) => onChange(name, e.target.value)}
         disabled={disabled}
+        aria-required={required || undefined}
         aria-describedby={errors[name] ? errorId : undefined} aria-invalid={Boolean(errors[name])} />
       <FieldError id={errorId} message={errors[name]} />
     </div>
@@ -54,7 +58,7 @@ function SelectInput({ name, label, values, errors, onChange, options, required 
   return (
     <div>
       <label className={labelClass} htmlFor={String(name)}>{label}{required && <span aria-hidden="true"> *</span>}</label>
-      <select className={selectClass} id={String(name)} name={String(name)} value={String(values[name])} required={required}
+      <select className={selectClass} id={String(name)} name={String(name)} value={String(values[name])} required={required} aria-required={required || undefined}
         onChange={(e) => onChange(name, e.target.value)}
         aria-describedby={errors[name] ? errorId : undefined} aria-invalid={Boolean(errors[name])}>
         {name === 'status' && (
@@ -62,6 +66,7 @@ function SelectInput({ name, label, values, errors, onChange, options, required 
             {values.status === 'unknown' ? 'Unknown (select a status)' : 'Select a status'}
           </option>
         )}
+        {name === 'environment' && <option value="" disabled>Select an environment</option>}
         {options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
       </select>
       <FieldError id={errorId} message={errors[name]} />
@@ -88,12 +93,12 @@ function FormCombo({ name, label, values, errors, onChange, options, required = 
 
 function CheckboxInput({ name, label, values, onChange }: BaseFieldProps) {
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-secondary)] px-3 py-2.5 lg:self-end">
-      <input className="h-4 w-4 rounded border-[var(--color-border)] text-[var(--color-accent)] focus:ring-[var(--color-accent)] dark:bg-[var(--color-surface-tertiary)]"
+    <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-secondary)] px-3 py-2.5 text-sm font-medium text-[var(--color-text-primary)] lg:self-end" htmlFor={String(name)}>
+      <input className="h-4 w-4 rounded border-[var(--color-control-border)] text-[var(--color-accent)] focus:ring-[var(--color-accent)] dark:bg-[var(--color-surface-tertiary)]"
         id={String(name)} name={String(name)} type="checkbox" checked={values[name] as boolean}
         onChange={(e) => onChange(name, e.target.checked)} />
-      <label className="text-sm font-medium text-[var(--color-text-primary)]" htmlFor={String(name)}>{label}</label>
-    </div>
+      {label}
+    </label>
   );
 }
 
@@ -120,8 +125,22 @@ function parseDiskPaste(text: string): DiskRow[] | null {
   return rows;
 }
 
-function DiskRows({ disks, setDisks }: { disks: DiskRow[]; setDisks: Dispatch<SetStateAction<DiskRow[]>> }) {
-  const update = (i: number, patch: Partial<DiskRow>) => setDisks((rows) => rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+// A row the user started filling in but left without a positive size; blank rows are ignored.
+function diskSizeError(d: DiskRow, i: number): string | undefined {
+  const started = d.name.trim() || d.size.trim() || d.storage.trim() || d.type.trim();
+  return started && !(Number(d.size) > 0) ? `Disk ${i + 1} needs a size` : undefined;
+}
+
+function DiskRows({ disks, setDisks, errors, onClearError }: {
+  disks: DiskRow[];
+  setDisks: Dispatch<SetStateAction<DiskRow[]>>;
+  errors: Record<string, string>;
+  onClearError: (rowId: string) => void;
+}) {
+  const update = (i: number, patch: Partial<DiskRow>) => {
+    setDisks((rows) => rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+    if (patch.size !== undefined) onClearError(disks[i].rowId);
+  };
   const gridClass = 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_6rem_5rem_minmax(0,1fr)_minmax(0,1fr)_2.5rem] lg:items-end';
   return (
     <div className="mt-4 border-t border-[var(--color-border)] pt-4">
@@ -149,7 +168,9 @@ function DiskRows({ disks, setDisks }: { disks: DiskRow[]; setDisks: Dispatch<Se
             </label>
             <label className="flex flex-col gap-1">
               <span className={cn(labelClass, 'lg:hidden')}>Size</span>
-              <input aria-label={`Disk ${i + 1} size`} className={cn(inputClass, 'tabular-nums')} type="number" min="0" placeholder="Size" value={d.size} onChange={(e) => update(i, { size: e.target.value })} />
+              <input aria-label={`Disk ${i + 1} size`} id={`disk-${i + 1}-size`} className={cn(inputClass, 'tabular-nums')} type="number" min="0" placeholder="Size" value={d.size} onChange={(e) => update(i, { size: e.target.value })}
+                aria-describedby={errors[d.rowId] ? `disk-${i + 1}-size-error` : undefined} aria-invalid={Boolean(errors[d.rowId])} />
+              <FieldError id={`disk-${i + 1}-size-error`} message={errors[d.rowId]} />
             </label>
             <label className="flex flex-col gap-1">
               <span className={cn(labelClass, 'lg:hidden')}>Unit</span>
@@ -280,7 +301,7 @@ function IpRows({
           <div key={r.rowId} className={gridClass}>
             <label className="flex flex-col gap-1">
               <span className={cn(labelClass, 'lg:hidden')}>IP Address {i + 1}</span>
-              <input aria-label={`IP address ${i + 1}`} className={inputClass} type="text" placeholder="e.g. 10.0.0.10" value={r.ip} onChange={(e) => onUpdate(i, { ip: e.target.value })}
+              <input aria-label={`IP address ${i + 1}`} className={cn(inputClass, 'font-mono')} type="text" placeholder="e.g. 10.0.0.10" value={r.ip} onChange={(e) => onUpdate(i, { ip: e.target.value })}
                 onPaste={i === 0 ? (e) => {
                   const parsed = parseIpPaste(e.clipboardData.getData('text'));
                   const isPristine = ips.length === 1 && !ips[0].ip;
@@ -373,10 +394,10 @@ function IpMappingRows({
                       );
                       const canMap = isPubValid && isPrivValid;
                       return (
-                        <label key={privRow.rowId} className={cn('flex items-center gap-2 text-sm', canMap ? 'cursor-pointer' : 'cursor-not-allowed opacity-60')}>
+                        <label key={privRow.rowId} className={cn('flex items-center gap-2 py-1 text-sm', canMap ? 'cursor-pointer' : 'cursor-not-allowed opacity-60')}>
                           <input
                             type="checkbox"
-                            className="h-4 w-4 rounded border-[var(--color-border)] text-[var(--color-accent)] focus:ring-[var(--color-accent)]"
+                            className="h-4 w-4 rounded border-[var(--color-control-border)] text-[var(--color-accent)] focus:ring-[var(--color-accent)]"
                             checked={isChecked}
                             disabled={!canMap}
                             aria-label={`Map ${pubIp || 'public IP'} to ${privRow.ip}`}
@@ -477,6 +498,14 @@ function VirtualHostRows({
   );
 }
 
+// Names used in the error summary; fields without an entry fall back to their key.
+const FIELD_LABELS: Partial<Record<keyof VmFormValues, string>> = {
+  name: 'Name', virtual_hosts: 'Virtual hosts', platform: 'Platform', cluster: 'Cluster', status: 'Status',
+  environment: 'Environment', criticality: 'Criticality', vm_type: 'VM type', cpu_cores: 'CPU cores', memory_mb: 'Memory GB',
+  last_patch_date: 'Last patch date', last_vuln_scan_date: 'Last vuln scan', decommission_date: 'Decommission date',
+  last_verified_at: 'Last verified',
+};
+
 const EMPTY_OPTIONS = { cpu: [], datacenter: [], disk: [], os: [], os_by_family: { linux: [], windows: [] } };
 
 const union = (...lists: (string[] | undefined)[]) =>
@@ -493,11 +522,16 @@ export function VmFormPage({ mode }: { mode: 'create' | 'edit' }) {
   const [ips, setIps] = useState<IpRow[]>(() => [{ rowId: rowId(), ip: '', role: 'private' as NetworkRole }]);
   const [mappings, setMappings] = useState<DraftMapping[]>([]);
   const [unlinkingRow, setUnlinkingRow] = useState<IpRow | null>(null);
+  const [diskErrors, setDiskErrors] = useState<Record<string, string>>({});
+  const [summary, setSummary] = useState<{ id: string; text: string }[]>([]);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const summaryRef = useRef<HTMLDivElement>(null);
   const loadedPreconditionRef = useRef<string | undefined>(undefined);
   const initialNetworksRef = useRef<LoadedNetworkItem[]>([]);
   const initialMappingsRef = useRef<LoadedMappingItem[]>([]);
   const initialSnapshot = useRef<string>(JSON.stringify({ values, disks, ips, mappings }));
-  const isDirty = useMemo(() => JSON.stringify({ values, disks, ips, mappings }) !== initialSnapshot.current, [values, disks, ips, mappings]);
+  // Not memoised: initialSnapshot is a ref that save/reload update without a state change.
+  const isDirty = JSON.stringify({ values, disks, ips, mappings }) !== initialSnapshot.current;
 
   const vmQuery = useQuery({ queryKey: ['vm', id], queryFn: () => vmsApi.getVm(id ?? ''), enabled: mode === 'edit' && Boolean(id) });
   const optionsQuery = useQuery({ queryKey: ['settings', 'options'], queryFn: settingsApi.getDropdownOptions });
@@ -578,6 +612,7 @@ export function VmFormPage({ mode }: { mode: 'create' | 'edit' }) {
     mutationFn: (payload: VmPayload) => (mode === 'create' ? vmsApi.createVm(payload) : vmsApi.updateVm(id ?? '', payload)),
   });
 
+  const cancelHref = id ? `/inventory/${id}` : '/inventory';
   const title = useMemo(() => (mode === 'create' ? 'New VM' : `Edit ${vmQuery.data?.name ?? 'VM'}`), [mode, vmQuery.data]);
 
   function setField(name: keyof VmFormValues, value: string | boolean) {
@@ -585,18 +620,27 @@ export function VmFormPage({ mode }: { mode: 'create' | 'edit' }) {
       const next = { ...c, [name]: value };
       const decommissionAllowed = next.status === 'decommissioned' || next.vm_type === 'temporary';
       if (!decommissionAllowed) next.decommission_date = '';
-      if (name === 'backup_enabled' && !value) next.backup_location = '';
       return next;
     });
     setErrors((c) => ({ ...c, [name]: undefined }));
   }
 
+  // Validate one field when it loses focus; the full form is still validated on submit.
+  function validateOnBlur(event: FocusEvent<HTMLFormElement>) {
+    const key = event.target.id as keyof VmFormValues;
+    if (!(key in values)) return;
+    const parsed = vmFormSchema.safeParse(values);
+    const message = parsed.success ? undefined : collectErrors(parsed.error)[key];
+    setErrors((c) => (c[key] === message ? c : { ...c, [key]: message }));
+  }
+
   function updateIp(i: number, patch: Partial<IpRow>) {
     const current = ips[i];
     if (!current) return;
-    const ipChanged = patch.ip !== undefined && patch.ip !== current.ip;
     const roleChanged = patch.role !== undefined && patch.role !== current.role;
-    if (ipChanged || roleChanged) {
+    const ipCleared = patch.ip !== undefined && !patch.ip.trim();
+    // Editing an address keeps its mappings (submit drops any that are malformed); only a role change or an emptied address unlinks.
+    if (roleChanged || ipCleared) {
       setMappings((prev) => prev.filter((m) => m.publicRowId !== current.rowId && m.privateRowId !== current.rowId));
     }
     setIps((rows) => rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
@@ -623,22 +667,29 @@ export function VmFormPage({ mode }: { mode: 'create' | 'edit' }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsed = vmFormSchema.safeParse(values);
-    if (!parsed.success) {
-      const fieldErrors = collectErrors(parsed.error);
+    const fieldErrors = parsed.success ? {} : collectErrors(parsed.error);
+    const rowErrors: Record<string, string> = {};
+    disks.forEach((d, i) => {
+      const message = diskSizeError(d, i);
+      if (message) rowErrors[d.rowId] = message;
+    });
+    setDiskErrors(rowErrors);
+    if (!parsed.success || Object.keys(rowErrors).length > 0) {
       setErrors(fieldErrors);
-      const firstKey = Object.keys(fieldErrors)[0];
-      if (firstKey) {
-        const el = document.getElementById(firstKey);
-        el?.focus({ preventScroll: true });
-        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
+      setSummary([
+        ...Object.entries(fieldErrors).map(([key, message]) => ({ id: key, text: `${FIELD_LABELS[key as keyof VmFormValues] ?? key}: ${message}` })),
+        ...disks.flatMap((d, i) => (rowErrors[d.rowId] ? [{ id: `disk-${i + 1}-size`, text: rowErrors[d.rowId] }] : [])),
+      ]);
+      // Focus moves once the summary has rendered.
+      setTimeout(() => summaryRef.current?.focus(), 0);
       return;
     }
     setErrors({});
+    setSummary([]);
     try {
       const validMappings = mappings.filter((m) => {
-        const pub = ips.find((r) => r.rowId === m.publicRowId && r.role === 'public' && r.ip.trim());
-        const priv = ips.find((r) => r.rowId === m.privateRowId && r.role === 'private' && r.ip.trim());
+        const pub = ips.find((r) => r.rowId === m.publicRowId && r.role === 'public' && isValidIpv4(r.ip));
+        const priv = ips.find((r) => r.rowId === m.privateRowId && r.role === 'private' && isValidIpv4(r.ip));
         return Boolean(pub && priv);
       }).map((m) => {
         const pub = ips.find((r) => r.rowId === m.publicRowId)!;
@@ -675,8 +726,10 @@ export function VmFormPage({ mode }: { mode: 'create' | 'edit' }) {
 
       const payload: Record<string, unknown> = {
         ...parsed.data,
+        // Kept in form state while Backup is off so re-checking restores it; only the saved value is dropped.
+        backup_location: parsed.data.backup_enabled ? parsed.data.backup_location : null,
         disks: disks
-          .filter((d) => d.size && Number(d.size) > 0)
+          .filter((d) => Number(d.size) > 0)
           .map((d, i) => ({
             disk_name: d.name.trim() || `disk-${i + 1}`,
             size_gb: d.unit === 'TB' ? Number(d.size) * 1024 : Number(d.size),
@@ -768,12 +821,28 @@ export function VmFormPage({ mode }: { mode: 'create' | 'edit' }) {
           <Alert>{detailMessage(save.error)}</Alert>
         ) : null}
         <SectionNav titles={['Identity', 'Location', 'Hardware', 'Network', 'Operating System', 'Ownership', 'Operations', 'Security', 'Notes & Tags']} />
-        <form className="space-y-5 pb-20" onSubmit={submit} noValidate>
+        <form className="space-y-5 pb-20" onSubmit={submit} onBlur={validateOnBlur} noValidate>
+          {summary.length > 0 && (
+            <div ref={summaryRef} tabIndex={-1} role="alert" aria-labelledby="form-error-summary-title"
+              className="rounded-xl border border-[var(--color-criticality-critical)]/40 bg-[var(--color-criticality-critical-bg)] p-4 text-sm text-[var(--color-text-primary)]">
+              <p id="form-error-summary-title" className="font-semibold">Fix {summary.length} {summary.length === 1 ? 'problem' : 'problems'} before saving</p>
+              <ul className="mt-2 list-disc space-y-1 pl-5">
+                {summary.map((item) => (
+                  <li key={item.id}>
+                    <a className="underline" href={`#${item.id}`}
+                      onClick={(e) => { e.preventDefault(); const el = document.getElementById(item.id); el?.focus(); el?.scrollIntoView({ block: 'center' }); }}>
+                      {item.text}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <SectionCard title="Identity">
             <div className="grid gap-4 lg:grid-cols-3">
               <TextInput name="name" label="Name" values={values} errors={errors} onChange={setField} required />
               <SelectInput name="platform" label="Platform" values={values} errors={errors} onChange={setField} options={platforms} required />
-              <TextInput name="external_id" label="VM-ID" values={values} errors={errors} onChange={setField} />
+              <TextInput name="external_id" label="VM ID" values={values} errors={errors} onChange={setField} />
               <TextInput name="sr_id" label="SR-ID" values={values} errors={errors} onChange={setField} />
               <SelectInput name="status" label="Status" values={values} errors={errors} onChange={setField} options={statuses} required />
               <SelectInput name="environment" label="Environment" values={values} errors={errors} onChange={setField} options={environments} required />
@@ -806,7 +875,8 @@ export function VmFormPage({ mode }: { mode: 'create' | 'edit' }) {
               <FormCombo name="cpu_cores" label="CPU cores" values={values} errors={errors} onChange={setField} options={options.cpu} type="number" required />
               <TextInput name="memory_mb" label="Memory GB" values={values} errors={errors} onChange={setField} type="number" required />
             </div>
-            <DiskRows disks={disks} setDisks={setDisks} />
+            <DiskRows disks={disks} setDisks={setDisks} errors={diskErrors}
+              onClearError={(rid) => setDiskErrors((c) => { const { [rid]: _drop, ...rest } = c; return rest; })} />
           </SectionCard>
 
           <SectionCard title="Network">
@@ -840,6 +910,7 @@ export function VmFormPage({ mode }: { mode: 'create' | 'edit' }) {
             <div className="grid gap-4 lg:grid-cols-3">
               <FormCombo name="owner" label="Owner" values={values} errors={errors} onChange={setField} options={owners} />
               <FormCombo name="business_owner" label="Business Owner" values={values} errors={errors} onChange={setField} options={suggest.business_owner ?? []} />
+              <FormCombo name="technical_owner" label="Technical Owner" values={values} errors={errors} onChange={setField} options={owners} />
             </div>
           </SectionCard>
 
@@ -891,17 +962,27 @@ export function VmFormPage({ mode }: { mode: 'create' | 'edit' }) {
                 <textarea className={textareaClass} id="description" name="description" value={values.description} onChange={(e) => setField('description', e.target.value)} rows={3} />
               </div>
             </div>
-            <p className={helpTextClass}>Applications are managed on the VM detail page.</p>
+            <p className={helpTextClass}>Applications are not edited here. Add or change them from the VM detail page.</p>
           </SectionCard>
 
           <div className="sticky bottom-4 z-20 flex flex-wrap items-center gap-3 rounded-xl border border-[var(--color-border)]/70 bg-[var(--color-surface)]/95 px-5 py-3 shadow-[var(--shadow-overlay)] backdrop-blur pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
             <button className={primaryButtonClass} type="submit" disabled={save.isPending}>
               {save.isPending ? <><Spinner /> Saving…</> : 'Save VM'}
             </button>
-            <Link className={secondaryButtonClass} href={id ? `/inventory/${id}` : '/inventory'}
-              onClick={(e) => { if (isDirty && !confirm('Discard unsaved changes?')) e.preventDefault(); }}>Cancel</Link>
+            <Link className={secondaryButtonClass} href={cancelHref}
+              onClick={(e) => { if (isDirty) { e.preventDefault(); setDiscardOpen(true); } }}>Cancel</Link>
+            {isDirty && <span role="status" className="text-xs text-[var(--color-text-secondary)]">Unsaved changes</span>}
           </div>
         </form>
+        <ConfirmDialog
+          open={discardOpen}
+          title="Discard unsaved changes?"
+          tone="danger"
+          confirmLabel="Discard changes"
+          body="Your edits to this VM have not been saved and will be lost."
+          onConfirm={() => { setDiscardOpen(false); router.push(cancelHref); }}
+          onCancel={() => setDiscardOpen(false)}
+        />
         <ConfirmDialog
           open={Boolean(unlinkingRow)}
           title="Remove Linked IP Address"

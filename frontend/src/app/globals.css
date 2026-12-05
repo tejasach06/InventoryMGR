@@ -12,6 +12,8 @@
   --color-surface-tertiary: #eef0f7;
   --color-border: #e3e6ef;
   --color-border-subtle: #eef0f7;
+  /* Form-control outline only (WCAG 1.4.11, >=3:1 on surface); cards/dividers keep --color-border. */
+  --color-control-border: #858aa0;
   --color-text-primary: #0f1222;
   --color-text-secondary: #4a4f63;
   --color-text-tertiary: #6b7186;
@@ -149,6 +151,7 @@ html.dark {
   --color-surface-tertiary: #242424;
   --color-border: #273647;
   --color-border-subtle: #1c2b3c;
+  --color-control-border: #667a90;
   --color-text-primary: #d4e4fa;
   --color-text-secondary: #b4c3d6;
   --color-text-tertiary: #9aa9bd;
