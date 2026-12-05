@@ -113,7 +113,7 @@ impl axum::extract::FromRequestParts<AppState> for DeletionAdmin {
             Ok(admin) => Ok(Self(admin.0.id)),
             Err(error) if error.status == StatusCode::INTERNAL_SERVER_ERROR => {
                 tracing::error!(?error, "VM deletion authorization failed");
-                Err(ApiError::internal(VM_DELETION_FAILED))
+                Err(ApiError::internal_public(VM_DELETION_FAILED))
             }
             Err(error) => Err(error),
         }
@@ -180,7 +180,7 @@ async fn list_parents(State(s):State<AppState>,_:Viewer,Extension(r):Extension<R
 async fn get_parent(State(s):State<AppState>,_:Viewer,Extension(r):Extension<Resource>,InventoryId(id):InventoryId)->Result<Json<Value>,ApiError>{let mut c=s.pool.acquire().await.map_err(db_error)?;Ok(Json(detail(&mut c,r,id).await?))}
 async fn create_parent(State(s):State<AppState>,u:Editor,_csrf:Csrf,Extension(r):Extension<Resource>,ValidatedJson(v):ValidatedJson<Value>)->Result<(StatusCode,Json<Value>),ApiError>{validate(r,v.clone(),true)?;let mut tx=s.pool.begin().await.map_err(db_error)?;let v=write(&mut tx,r,None,None,v,u.0.id).await?;let d=detail(&mut tx,r,Uuid::parse_str(v["id"].as_str().unwrap()).unwrap()).await?;tx.commit().await.map_err(db_error)?;Ok((StatusCode::CREATED,Json(d)))}
 async fn patch_parent(State(s):State<AppState>,u:Editor,_csrf:Csrf,Extension(r):Extension<Resource>,InventoryId(id):InventoryId,ValidatedJson(v):ValidatedJson<Value>)->Result<Json<Value>,ApiError>{validate(r,v.clone(),false)?;let mut tx=s.pool.begin().await.map_err(db_error)?;row(&mut tx,r,id,None).await?;write(&mut tx,r,Some(id),None,v,u.0.id).await?;let d=detail(&mut tx,r,id).await?;tx.commit().await.map_err(db_error)?;Ok(Json(d))}
-async fn delete_parent(State(s):State<AppState>,_:Editor,_csrf:Csrf,Extension(r):Extension<Resource>,InventoryId(id):InventoryId)->Result<(StatusCode,[(axum::http::HeaderName,&'static str);1]),ApiError>{let mut tx=s.pool.begin().await.map_err(db_error)?;delete(&mut tx,r,id,None).await?;tx.commit().await.map_err(db_error)?;Ok((StatusCode::NO_CONTENT,[(axum::http::header::CONTENT_TYPE,"application/json")]))}
+async fn delete_parent(State(s):State<AppState>,_:Admin,_csrf:Csrf,Extension(r):Extension<Resource>,InventoryId(id):InventoryId)->Result<(StatusCode,[(axum::http::HeaderName,&'static str);1]),ApiError>{let mut tx=s.pool.begin().await.map_err(db_error)?;delete(&mut tx,r,id,None).await?;tx.commit().await.map_err(db_error)?;Ok((StatusCode::NO_CONTENT,[(axum::http::header::CONTENT_TYPE,"application/json")]))}
 async fn list_children(State(s):State<AppState>,_:Viewer,Extension(r):Extension<Resource>,Path(p):Path<HashMap<String,String>>)->Result<Json<Value>,ApiError>{let parent=identifier(&p,"parent")?;let mut c=s.pool.acquire().await.map_err(db_error)?;require_parent(&mut c,r,parent).await?;Ok(Json(json!(children(&mut c,r,parent).await?)))}
 async fn create_child(State(s):State<AppState>,u:Editor,_csrf:Csrf,Extension(r):Extension<Resource>,Path(p):Path<HashMap<String,String>>,ValidatedJson(v):ValidatedJson<Value>)->Result<(StatusCode,Json<Value>),ApiError>{
  validate(r,v.clone(),true)?;

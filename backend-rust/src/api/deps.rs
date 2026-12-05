@@ -59,7 +59,14 @@ impl ApiError {
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, message)
     }
+    /// 500 whose real cause (SQL, subprocess output, paths) is logged and never sent to the client.
     pub fn internal(message: impl Into<String>) -> Self {
+        let reference = &Uuid::new_v4().simple().to_string()[..8];
+        tracing::error!(%reference, error = %message.into(), "Internal server error");
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, format!("Internal server error (ref: {reference})"))
+    }
+    /// 500 with a fixed, intentionally user-facing message.
+    pub fn internal_public(message: impl Into<String>) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, message)
     }
 }
@@ -293,7 +300,27 @@ mod tests {
 
         let internal = ApiError::from(crate::core::error::Error::Internal("database".into()));
         assert_eq!(internal.status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(internal.message, "database");
+        assert!(internal.message.starts_with("Internal server error (ref: "));
+        assert!(!internal.message.contains("database"));
+    }
+    async fn body_of(error: ApiError) -> (StatusCode, String) {
+        let response = error.into_response();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        (status, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+    #[tokio::test]
+    async fn server_errors_hide_internal_text_but_client_errors_keep_theirs() {
+        let (status, body) = body_of(ApiError::internal("relation \"users\" does not exist; pg_dump: password=hunter2")).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(body.contains("Internal server error (ref: "), "{body}");
+        assert!(!body.contains("relation") && !body.contains("pg_dump") && !body.contains("hunter2"), "{body}");
+        let (_, body) = body_of(ApiError::from(crate::core::error::Error::Internal("sqlx: connection refused".into()))).await;
+        assert!(!body.contains("sqlx"), "{body}");
+        let (_, body) = body_of(ApiError::internal_public("VM deletion failed")).await;
+        assert_eq!(body, r#"{"detail":"VM deletion failed"}"#);
+        let (status, body) = body_of(ApiError::conflict("Email already exists")).await;
+        assert_eq!((status, body.as_str()), (StatusCode::CONFLICT, r#"{"detail":"Email already exists"}"#));
     }
     #[test]
     fn generation_invalidates_tokens_even_in_the_same_second() {
@@ -311,7 +338,7 @@ mod tests {
             pool: sqlx::postgres::PgPoolOptions::new()
                 .connect_lazy("postgresql://localhost/unused")
                 .unwrap(),
-            settings: Arc::new(Settings::from_env()),
+            settings: Arc::new({ std::env::set_var("APP_ENV", "test"); Settings::from_env() }),
             database_access: Arc::new(tokio::sync::RwLock::new(())),
         };
         let req = axum::http::Request::builder()
@@ -338,7 +365,7 @@ mod tests {
             pool: sqlx::postgres::PgPoolOptions::new()
                 .connect_lazy("postgresql://localhost/unused")
                 .unwrap(),
-            settings: Arc::new(Settings::from_env()),
+            settings: Arc::new({ std::env::set_var("APP_ENV", "test"); Settings::from_env() }),
             database_access: Arc::new(tokio::sync::RwLock::new(())),
         };
         for content_type in [None, Some("application/json")] {

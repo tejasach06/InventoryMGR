@@ -76,6 +76,17 @@ describe('DashboardPage', () => {
     expect(screen.getByRole('link', { name: 'View VMs with duplicate IPs' })).toHaveAttribute('href', '/inventory?duplicate_ip=true');
   });
 
+  it('url-encodes server-derived environment keys containing / ? and # in filter links', async () => {
+    vi.spyOn(dashboardApi, 'getDashboard').mockResolvedValue({ ...stats, total: 3, by_environment: { 'a/b?c#d': 3 } });
+    vi.spyOn(vmsApi, 'listVms').mockResolvedValue(emptyVms);
+    vi.spyOn(storageApi, 'listArrays').mockResolvedValue([]);
+    const { container } = renderWithProviders(<DashboardPage />);
+
+    await screen.findByText('VM Alerts');
+    const hrefs = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(hrefs).toContain('/inventory?environment=a%2Fb%3Fc%23d');
+  });
+
   it('renders overflow +N more line when group exceeds 5 rows', async () => {
     const manyShutdowns = Array.from({ length: 7 }, (_, i) => ({
       id: `vm-stale-${i}`, name: `stale-vm-${i}`, environment: 'production' as const, days: 100 + i,

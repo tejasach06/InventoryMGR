@@ -92,7 +92,7 @@ describe('StorageDetailPage', () => {
     const addVolume = vi.spyOn(storageApi, 'addVolume').mockResolvedValue({
       id: 'v2', array_id: 'a1', name: 'vol2', capacity_gb: 0, used_gb: 0, notes: null, sort_order: 1, used_pct: null, over_threshold: false, luns: [], shares: [],
     });
-    renderWithProviders(<StorageDetailPage />, { user: makeUser({ role: 'editor' }) });
+    renderWithProviders(<StorageDetailPage />, { user: makeUser({ role: 'admin' }) });
 
     fireEvent.click(await screen.findByLabelText('Remove LUN lun0'));
     expect(await screen.findByRole('heading', { name: 'Remove LUN' })).toBeInTheDocument();
@@ -124,6 +124,16 @@ describe('StorageDetailPage', () => {
       expect(addShare).toHaveBeenCalledWith('v1', expect.objectContaining({ export_path: '/new' }));
       expect(addVolume).toHaveBeenCalledWith('a1', expect.objectContaining({ name: 'vol2' }));
     });
+  });
+
+  it('hides Delete array for editors (server rule: admin only) but keeps Edit', async () => {
+    vi.spyOn(storageApi, 'getArray').mockResolvedValue(makeArray());
+    vi.spyOn(settingsApi, 'getDropdownOptions').mockResolvedValue({
+      cpu: [], datacenter: [], disk: [], cluster: [], os: [], os_by_family: { linux: [], windows: [] },
+    });
+    renderWithProviders(<StorageDetailPage />, { user: makeUser({ role: 'editor' }) });
+    expect(await screen.findByRole('button', { name: /^edit$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /delete array/i })).not.toBeInTheDocument();
   });
 
   it('edits the array and calls storageApi.updateArray (editor)', async () => {

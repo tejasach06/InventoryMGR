@@ -290,7 +290,7 @@ export function DashboardPage() {
     label: key,
     value: byCrit[key],
     colorVar: key === 'critical' ? 'var(--color-criticality-critical)' : key === 'high' ? 'var(--color-criticality-high)' : key === 'medium' ? 'var(--color-criticality-medium)' : 'var(--color-criticality-low)',
-    href: `/inventory?criticality=${key}`,
+    href: `/inventory?criticality=${encodeURIComponent(key)}`,
   }));
 
   const alertGroups = d ? [

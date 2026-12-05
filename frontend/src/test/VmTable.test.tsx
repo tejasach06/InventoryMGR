@@ -46,6 +46,17 @@ describe('VmTable inline edits', () => {
     fireEvent.keyDown(input, { key: 'Escape' });
   });
 
+  it('returns focus to the right row pencil after Esc when two VMs share a name', async () => {
+    const vms = [makeVm({ id: 'vm-a', name: 'dup', status: 'running' }), makeVm({ id: 'vm-b', name: 'dup', status: 'running' })];
+    renderWithProviders(<VmTable vms={vms} columns={[{ key: 'status' }]} selectedIds={new Set()} onToggle={() => {}} onToggleAll={() => {}} sortKey={null} sortDir="asc" onSort={() => {}} canEdit onUpdateCell={vi.fn()} />);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit Status for dup' })[1]);
+    fireEvent.keyDown(screen.getByDisplayValue('running'), { key: 'Escape' });
+
+    await waitFor(() => expect(document.activeElement).toHaveAttribute('data-edit-key', 'vm-b:status'));
+    expect(screen.getAllByRole('button', { name: 'Edit Status for dup' })[1]).toBe(document.activeElement);
+  });
+
   it('removes 3px borderLeft side-tab and displays fallback non-color-only status badge when status column is hidden', () => {
     const vm = makeVm({ name: 'web-prod', status: 'running' });
     const { container, rerender } = renderWithProviders(

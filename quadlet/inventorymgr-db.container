@@ -4,7 +4,7 @@ Description=InventoryMGR PostgreSQL database
 [Container]
 ContainerName=inventorymgr-db
 Image=localhost/inventorymgr-postgres:latest
-Network=inventorymgr.network
+Network=inventorymgr-db.network
 Volume=inventorymgr-pgdata.volume:/var/lib/postgresql/data
 Environment=POSTGRES_USER=inventorymgr
 Environment=POSTGRES_DB=inventorymgr

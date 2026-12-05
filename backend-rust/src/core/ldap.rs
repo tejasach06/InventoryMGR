@@ -243,11 +243,39 @@ pub async fn authenticate_resolved(
     sqlx::query_as("INSERT INTO users(id,email,password_hash,role,is_active,auth_source,preferences,created_at,updated_at) VALUES($1,$2,$3,$4,true,'ldap','{}',now(),now()) RETURNING *").bind(Uuid::new_v4()).bind(email).bind(hash).bind(role).fetch_one(pool).await.map(Some).map_err(Error::from)
 }
 pub struct Probe { pub ok: bool, pub message: String }
+fn blocked_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local() || v4.is_unspecified(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.is_unspecified() || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || v6.to_ipv4_mapped().is_some_and(|v4| blocked_ip(IpAddr::V4(v4)))
+        }
+    }
+}
+/// The test endpoint reports connection results to the admin, so it must not probe the host itself or
+/// link-local services (cloud metadata). RFC1918 ranges stay allowed: real directories live there.
+/// shortcut: the name is resolved again at connect time, so DNS rebinding can still slip through; pin the resolved address if that matters.
+async fn check_target(uri: &str) -> Result<(), String> {
+    let url = reqwest::Url::parse(uri).map_err(|_| "Invalid LDAP server URI".to_owned())?;
+    let host = url.host_str().map(|h| h.trim_matches(['[', ']'])).filter(|h| !h.is_empty())
+        .ok_or("LDAP server URI has no host")?;
+    let port = url.port().unwrap_or(if url.scheme() == "ldaps" { 636 } else { 389 });
+    if port == 0 {
+        return Err("LDAP port must be between 1 and 65535".into());
+    }
+    let addrs = tokio::net::lookup_host((host, port)).await.map_err(|_| "Cannot resolve LDAP server host".to_owned())?;
+    if addrs.map(|addr| addr.ip()).any(blocked_ip) {
+        return Err("LDAP server address is not allowed (loopback, link-local or unspecified)".into());
+    }
+    Ok(())
+}
 pub async fn test(pool: &PgPool, secret: &str, username: Option<&str>, password: Option<&str>) -> Result<Probe, Error> {
     let Some(c) = config(pool).await? else {
         return Ok(Probe { ok: false, message: "LDAP settings have not been saved".into() });
     };
     let result = async {
+        check_target(&c.server_uri).await?;
         let mut ldap = service(&c, secret).await?;
         let username = username.unwrap_or("");
         if username.is_empty() {
@@ -304,6 +332,25 @@ mod tests {
         };
         assert_eq!(role(&c, &e), UserRole::Admin);
         assert_eq!(role(&Config::default(), &e), UserRole::Viewer);
+    }
+    #[tokio::test]
+    async fn test_endpoint_rejects_loopback_link_local_and_unspecified_targets() {
+        for uri in [
+            "ldap://127.0.0.1", "ldap://127.1.2.3:3389", "ldaps://[::1]", "ldap://localhost",
+            "ldap://169.254.169.254", "ldap://[fe80::1]", "ldap://[::ffff:127.0.0.1]",
+            "ldap://0.0.0.0", "ldap://[::]", "ldap://2130706433",
+        ] {
+            assert!(check_target(uri).await.is_err(), "{uri} accepted");
+        }
+        for uri in ["ldap://10.0.0.5", "ldaps://192.168.1.10:636", "ldap://172.16.0.1:3389"] {
+            assert!(check_target(uri).await.is_ok(), "{uri} rejected");
+        }
+    }
+    #[tokio::test]
+    async fn test_endpoint_validates_port_range() {
+        assert!(check_target("ldap://10.0.0.5:0").await.is_err());
+        assert!(check_target("ldap://10.0.0.5:65536").await.is_err());
+        assert!(check_target("ldap://10.0.0.5:65535").await.is_ok());
     }
     #[test]
     fn lookup_identity_follows_configured_username_and_email_substitutions() {

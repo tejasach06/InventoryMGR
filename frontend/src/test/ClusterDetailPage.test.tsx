@@ -57,11 +57,18 @@ describe('ClusterDetailPage', () => {
     expect(screen.queryByRole('button', { name: /remove node/i })).not.toBeInTheDocument();
   });
 
+  it('hides Delete cluster for editors (server rule: admin only) but keeps Edit', async () => {
+    vi.spyOn(clustersApi, 'getCluster').mockResolvedValue(makeCluster());
+    renderWithProviders(<ClusterDetailPage />, { user: makeUser({ role: 'editor' }) });
+    expect(await screen.findByRole('button', { name: /^edit$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /delete cluster/i })).not.toBeInTheDocument();
+  });
+
   it('requires confirmation before deleting a node', async () => {
     vi.spyOn(clustersApi, 'getCluster').mockResolvedValue(makeCluster());
     vi.spyOn(clustersApi, 'deleteNode').mockResolvedValue(null);
     vi.spyOn(clustersApi, 'deleteCluster').mockResolvedValue(null);
-    renderWithProviders(<ClusterDetailPage />, { user: makeUser({ role: 'editor' }) });
+    renderWithProviders(<ClusterDetailPage />, { user: makeUser({ role: 'admin' }) });
     await screen.findByText('pve-cluster-a');
     fireEvent.click(screen.getByRole('button', { name: /remove node node-01/i }));
     expect(await screen.findByRole('heading', { name: 'Remove node' })).toBeInTheDocument();

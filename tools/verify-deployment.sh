@@ -46,7 +46,9 @@ fixed_preflight() {
     for name in inventorymgr-db inventorymgr-backend inventorymgr-frontend; do
         ! podman container exists "$name" || fail "Container name occupied (including stopped): $name"
     done
-    ! podman network exists inventorymgr || fail 'Network inventorymgr already exists'
+    for name in inventorymgr inventorymgr-db; do
+        ! podman network exists "$name" || fail "Network $name already exists"
+    done
     ! podman volume exists inventorymgr-pgdata || fail 'Volume inventorymgr-pgdata already exists'
     for name in inventorymgr-jwt-secret inventorymgr-postgres-password inventorymgr-database-url; do
         ! podman secret exists "$name" || fail "Secret already exists: $name"
@@ -55,7 +57,7 @@ fixed_preflight() {
         ! podman image exists "$name" || fail "Image tag already exists: $name"
     done
     [[ ! -e $HOME/inventorymgr-backups && ! -L $HOME/inventorymgr-backups ]] || fail 'Backup directory already exists'
-    for name in inventorymgr-network inventorymgr-pgdata-volume inventorymgr-db inventorymgr-backend inventorymgr-frontend; do
+    for name in inventorymgr-network inventorymgr-db-network inventorymgr-pgdata-volume inventorymgr-db inventorymgr-backend inventorymgr-frontend; do
         unit=$name.service
         [[ $(systemctl --user show "$unit" -p LoadState --value) == not-found ]] || fail "Unit already registered: $unit"
     done
@@ -140,10 +142,12 @@ remember_quadlet() {
             remember_container "$name"
         fi
     done
-    if podman network exists inventorymgr && [[ ! " ${OWNED_NETWORKS[*]} " == *' inventorymgr:'* ]]; then
-        OWNED_NETWORKS+=("inventorymgr:$(podman network inspect inventorymgr --format '{{.ID}}')")
-        record network inventorymgr "${OWNED_NETWORKS[-1]#*:}"
-    fi
+    for name in inventorymgr inventorymgr-db; do
+        if podman network exists "$name" && [[ ! " ${OWNED_NETWORKS[*]} " == *" $name:"* ]]; then
+            OWNED_NETWORKS+=("$name:$(podman network inspect "$name" --format '{{.ID}}')")
+            record network "$name" "${OWNED_NETWORKS[-1]#*:}"
+        fi
+    done
     if podman volume exists inventorymgr-pgdata && [[ ! " ${OWNED_VOLUMES[*]} " == *' inventorymgr-pgdata:'* ]]; then
         OWNED_VOLUMES+=("inventorymgr-pgdata:$(podman volume inspect inventorymgr-pgdata --format '{{.CreatedAt}}')")
         record volume inventorymgr-pgdata "${OWNED_VOLUMES[-1]#*:}"
@@ -173,7 +177,7 @@ cleanup_mode() {
     local entry name id path expected current
     if (( QUADLET_STAGED )); then
         remember_quadlet
-        for name in inventorymgr-frontend inventorymgr-backend inventorymgr-db inventorymgr-network inventorymgr-pgdata-volume; do
+        for name in inventorymgr-frontend inventorymgr-backend inventorymgr-db inventorymgr-network inventorymgr-db-network inventorymgr-pgdata-volume; do
             bounded 60s systemctl --user stop "$name.service" || cleanup_problem "Unable to stop $name.service"
         done
     fi
@@ -203,7 +207,7 @@ cleanup_mode() {
     done
     if (( QUADLET_STAGED )); then
         bounded 30s systemctl --user daemon-reload || cleanup_problem 'User manager reload failed'
-        for name in inventorymgr-frontend inventorymgr-backend inventorymgr-db inventorymgr-network inventorymgr-pgdata-volume; do
+        for name in inventorymgr-frontend inventorymgr-backend inventorymgr-db inventorymgr-network inventorymgr-db-network inventorymgr-pgdata-volume; do
             systemctl --user reset-failed "$name.service" 2>/dev/null || true
             [[ $(systemctl --user show "$name.service" -p LoadState --value) == not-found ]] || cleanup_problem "Generated unit remains: $name"
         done
@@ -362,11 +366,11 @@ run_compose() {
         | .services.db.environment = {POSTGRES_USER: "inventorymgr", POSTGRES_DB: "inventorymgr", POSTGRES_PASSWORD: $password}
         | .services.db.healthcheck.test = ["CMD-SHELL", "pg_isready -U inventorymgr"]
         | .services.backend.userns_mode = "keep-id:uid=1000,gid=1000"
-        | .services.backend.environment = {APP_ENV: "development", DATABASE_URL: "postgresql://inventorymgr:\($password)@db:5432/inventorymgr", JWT_SECRET: $jwt, BACKUP_DIR: "/var/lib/inventorymgr/backups", SESSION_COOKIE_NAME: "imgr_\($r)", CSRF_COOKIE_NAME: "csrf_\($r)"}
+        | .services.backend.environment = {APP_ENV: "development", DATABASE_URL: "postgresql://inventorymgr_app:\($password)@db:5432/inventorymgr", JWT_SECRET: $jwt, BACKUP_DIR: "/var/lib/inventorymgr/backups", SESSION_COOKIE_NAME: "imgr_\($r)", CSRF_COOKIE_NAME: "csrf_\($r)"}
         | .services.backend.volumes = ["\($work)/backups:/var/lib/inventorymgr/backups:z"]
         | .services.frontend.environment = {INVENTORYMGR_API_URL: "http://backend:8000", CSRF_COOKIE_NAME: "csrf_\($r)"}
         | .volumes.pgdata = {labels: {"inventorymgr.verification.run": $r}}
-        | .networks = {default: {labels: {"inventorymgr.verification.run": $r}}}
+        | .networks = {frontend_net: {labels: {"inventorymgr.verification.run": $r}}, backend_net: {internal: true, labels: {"inventorymgr.verification.run": $r}}}
     ' "$WORK/docker-compose.json" > "$WORK/compose.yml"
     mapfile -t SECRETS < "$WORK/credentials"
     mapfile -t ports < "$WORK/ports"
@@ -414,7 +418,7 @@ run_quadlet() {
     SECRETS=("$password" "$jwt")
     create_secret inventorymgr-jwt-secret "$jwt"
     create_secret inventorymgr-postgres-password "$password"
-    create_secret inventorymgr-database-url "postgresql://inventorymgr:$password@inventorymgr-db:5432/inventorymgr"
+    create_secret inventorymgr-database-url "postgresql://inventorymgr_app:$password@inventorymgr-db:5432/inventorymgr"
     record intent-directory "$HOME/inventorymgr-backups"
     mkdir "$HOME/inventorymgr-backups"; BACKUP_OWNED=1
     BACKUP_ID=$(stat -c '%d:%i' "$HOME/inventorymgr-backups")

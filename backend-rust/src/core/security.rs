@@ -60,6 +60,14 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
         .is_ok()
 }
 
+/// Burns one Argon2 verification so unknown or unusable accounts cost the same as a wrong password.
+pub fn dummy_verify(password: &str) {
+    static HASH: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        hash_password("timing-equalizer-not-a-credential").expect("dummy password hash")
+    });
+    let _ = verify_password(password, &HASH);
+}
+
 fn credential_mac(user_id: &str, auth_source: &str, password_hash: &str, secret: &str) -> HmacSha256 {
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("valid HMAC key");
     mac.update(b"inventorymgr:credential:v1\0");
