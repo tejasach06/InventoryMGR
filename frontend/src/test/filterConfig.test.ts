@@ -46,7 +46,15 @@ describe('filterConfig', () => {
     const dynamic = advancedFilterNames.filter(
       (n) => advancedFilterConfig[n].kind === 'dynamicMultiSelect',
     );
-    expect([...dynamic].sort()).toEqual([...dynamicFilterNames].sort());
+    expect([...dynamic].sort()).toEqual([
+      'application',
+      'cluster',
+      'node',
+      'os_distribution',
+      'owner',
+      'tag',
+    ]);
+    expect([...dynamicFilterNames].sort()).toEqual([...dynamic].sort());
   });
 
   it('gives every filter name an empty array in the empty state', () => {
@@ -58,8 +66,16 @@ describe('filterConfig', () => {
   it('maps filters to semantic chip colours', () => {
     expect(chipTypeFor('environment')).toBe('environment');
     expect(chipTypeFor('os_family')).toBe('os_family');
+    expect(chipTypeFor('os_distribution')).toBe('status');
     expect(chipTypeFor('health')).toBe('status');
     expect(chipTypeFor('owner')).toBe('status');
+  });
+
+  it('configures os_distribution as a dynamic facet in Ownership & Environment', () => {
+    expect(advancedFilterLabels.os_distribution).toBe('OS distribution');
+    expect(advancedFilterConfig.os_distribution).toEqual({ kind: 'dynamicMultiSelect' });
+    const ownershipGroup = filterGroups.find((g) => g.label === 'Ownership & Environment');
+    expect(ownershipGroup?.filters).toContain('os_distribution');
   });
 
   it('includes undefined as a selectable os_family option labelled Undefined', () => {

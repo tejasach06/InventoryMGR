@@ -7,6 +7,7 @@ import {
   toApiSortKey,
   viewFromParams,
 } from '../routes/InventoryPage';
+import { filtersFromParams } from '../lib/inventoryFilters';
 import { emptyFilterState } from '../components/filters/filterConfig';
 import { DEFAULT_COLUMNS } from '../lib/columns';
 
@@ -82,5 +83,19 @@ describe('inventory URL state', () => {
       { page: 1, size: DEFAULT_PAGE_SIZE, sort: null, dir: 'asc' },
     );
     expect(params.toString()).toBe('os_family=linux&os_family=undefined');
+  });
+
+  it('round-trips os_distribution values through paramsFromFilters and filtersFromParams', () => {
+    const params = new URLSearchParams('os_distribution=Ubuntu&os_distribution=Windows%20Server');
+    const parsed = filtersFromParams(params);
+    expect(parsed.os_distribution).toEqual(['Ubuntu', 'Windows Server']);
+
+    const serialized = paramsFromFilters(parsed, {
+      page: 1,
+      size: DEFAULT_PAGE_SIZE,
+      sort: null,
+      dir: 'asc',
+    });
+    expect(serialized.getAll('os_distribution')).toEqual(['Ubuntu', 'Windows Server']);
   });
 });
