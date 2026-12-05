@@ -24,6 +24,7 @@ export const vms = {
   listVmNodes: () => apiRequest<string[]>('/vms/nodes'),
   listVmApplications: () => apiRequest<string[]>('/vms/applications'),
   listVmTags: () => apiRequest<string[]>('/vms/tags'),
+  listVmOsDistributions: () => apiRequest<string[]>('/vms/os-distributions'),
   listVmSuggestions: () => apiRequest<Record<string, string[]>>('/vms/suggestions'),
 
   listDisks: (vmId: string) => apiRequest<Disk[]>(`/vms/${vmId}/disks`),

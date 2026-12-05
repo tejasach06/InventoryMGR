@@ -138,6 +138,32 @@ describe('InventoryToolbar filter drawer', () => {
     expect(within(reopened).getByRole('button', { name: 'Apply (0)' })).toBeInTheDocument();
   });
 
+  it('renders OS distribution options from the endpoint and applies a selection', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const body = url.endsWith('/vms/os-distributions') ? ['Ubuntu', 'Windows Server'] : [];
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const { onApply } = renderToolbar();
+    await userEvent.click(screen.getByRole('button', { name: /Filters/ }));
+    const dialog = await screen.findByRole('dialog');
+
+    const input = await within(dialog).findByPlaceholderText('OS distribution');
+    await userEvent.click(input);
+
+    expect(await screen.findByText('Ubuntu')).toBeInTheDocument();
+    expect(screen.getByText('Windows Server')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText('Ubuntu'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply (1)' }));
+
+    expect((onApply.mock.calls.at(-1)![0] as Filters).os_distribution).toEqual(['Ubuntu']);
+  });
+
 });
 
 describe('InventoryToolbar column drawer', () => {

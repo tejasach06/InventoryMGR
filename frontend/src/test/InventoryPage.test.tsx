@@ -383,6 +383,24 @@ describe('InventoryPage', () => {
     expect(hoisted.pushMock).not.toHaveBeenCalled();
   });
 
+  it('names the search term in the empty state and offers no Clear-filters button for a search alone', async () => {
+    hoisted.searchParams = new URLSearchParams('q=zzzz');
+    vi.spyOn(vmsApi, 'listVms').mockResolvedValue(makeVmList({ items: [], total: 0 }));
+    renderWithProviders(<InventoryPage />, { user: makeUser({ role: 'admin' }) });
+
+    expect(await screen.findByText('No VMs match “zzzz”')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear all filters' })).not.toBeInTheDocument();
+  });
+
+  it('names both the search term and the filters when both are active, and keeps Clear all filters', async () => {
+    hoisted.searchParams = new URLSearchParams('q=zzzz&status=decommissioned');
+    vi.spyOn(vmsApi, 'listVms').mockResolvedValue(makeVmList({ items: [], total: 0 }));
+    renderWithProviders(<InventoryPage />, { user: makeUser({ role: 'admin' }) });
+
+    expect(await screen.findByText('No VMs match “zzzz” with these filters')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear all filters' })).toBeInTheDocument();
+  });
+
   it('corrects page boundary to lastPage with router.replace when result set shrinks', async () => {
     hoisted.searchParams = new URLSearchParams('page=5');
     vi.spyOn(vmsApi, 'listVms').mockResolvedValue(makeVmList({ total: 10 }));
@@ -602,8 +620,8 @@ describe('InventoryPage', () => {
     renderWithProviders(<InventoryPage />, { user: makeUser({ role: 'admin' }) });
 
     const user = userEvent.setup();
-    await user.click(await screen.findByTestId('cell-status'));
-    const editor = screen.getByRole('combobox');
+    await user.click(await screen.findByRole('button', { name: /^Edit Status for / }));
+    const editor = within(screen.getByTestId('cell-status')).getByRole('combobox');
     await user.selectOptions(editor, 'powered_off');
     await user.keyboard('{Enter}');
 
@@ -616,9 +634,8 @@ describe('InventoryPage', () => {
     renderWithProviders(<InventoryPage />, { user: makeUser({ role: 'admin' }) });
 
     const user = userEvent.setup();
-    const statusCell = await screen.findByTestId('cell-status');
-    await user.click(statusCell);
-    const editor = screen.getByRole('combobox');
+    await user.click(await screen.findByRole('button', { name: /^Edit Status for / }));
+    const editor = within(screen.getByTestId('cell-status')).getByRole('combobox');
     await user.selectOptions(editor, 'powered_off');
     await user.keyboard('{Enter}');
 

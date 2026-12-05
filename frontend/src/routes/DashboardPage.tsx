@@ -29,7 +29,8 @@ function Donut({ segments, total }: { segments: Segment[]; total: number }) {
   let offset = 0;
   const drawn = segments.filter((s) => s.value > 0);
   return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label="Power state distribution" className="shrink-0">
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label="Power state distribution" aria-describedby="power-state-desc" className="shrink-0">
+      <desc id="power-state-desc">{drawn.map((s) => `${s.label} ${fmtInt(s.value)}`).join(', ') || 'No VMs'}</desc>
       <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} style={{ stroke: 'var(--color-surface-secondary)' }} />
       {total > 0 &&
         drawn.map((s) => {
@@ -54,7 +55,7 @@ function Donut({ segments, total }: { segments: Segment[]; total: number }) {
       <text x={size / 2} y={size / 2 - 2} textAnchor="middle" dominantBaseline="middle" className={cn(monoClass, 'fill-[var(--color-text-primary)] text-2xl font-bold tabular-nums')}>
         {fmtInt(total)}
       </text>
-      <text x={size / 2} y={size / 2 + 18} textAnchor="middle" dominantBaseline="middle" className="fill-[var(--color-text-tertiary)] text-[0.625rem] font-semibold tracking-wider">
+      <text x={size / 2} y={size / 2 + 18} textAnchor="middle" dominantBaseline="middle" className="fill-[var(--color-text-tertiary)] text-xs font-semibold tracking-wider">
         VMs
       </text>
     </svg>
@@ -69,20 +70,20 @@ function BarList({ rows, total }: { rows: { key: string; label: string; value: n
         const content = (
           <div className="group flex flex-col gap-1.5 text-sm">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-[var(--color-text-secondary)] group-hover:text-[var(--color-accent)] transition-colors">
+              <span className="font-medium capitalize text-[var(--color-text-secondary)] group-hover:text-[var(--color-accent-text)] transition-colors">
                 {r.label}
               </span>
               <span className={cn(monoClass, 'text-xs text-[var(--color-text-secondary)]')}>
                 {fmtInt(r.value)} <span className="text-[var(--color-text-tertiary)]">({pct}%)</span>
               </span>
             </div>
-            <ProgressBar value={pct} label={`${r.label}: ${fmtInt(r.value)} VMs, ${pct}%`} colorVar={r.colorVar} />
+            <ProgressBar role="meter" value={pct} label={`${r.label}: ${fmtInt(r.value)} VMs, ${pct}%`} colorVar={r.colorVar} />
           </div>
         );
         return (
           <li key={r.key}>
             {r.href ? (
-              <Link href={r.href}>
+              <Link href={r.href} className="block rounded-md">
                 {content}
               </Link>
             ) : (
@@ -121,7 +122,7 @@ function StatTile({
           : 'hover:border-[var(--color-accent)]/40 hover:shadow-[var(--shadow-raised)]'
       )}
     >
-      <p className={cn('text-[0.7rem] font-semibold uppercase tracking-[0.1em]', isAlert ? 'text-[var(--color-criticality-critical)]' : 'text-[var(--color-text-tertiary)]')}>
+      <p className={cn('text-xs font-semibold uppercase tracking-[0.08em]', isAlert ? 'text-[var(--color-criticality-critical)]' : 'text-[var(--color-text-tertiary)]')}>
         {label}
       </p>
       <p className="mt-3 flex items-baseline gap-1">
@@ -141,7 +142,7 @@ function StatTile({
       ) : null}
     </div>
   );
-  return href ? <Link href={href}>{inner}</Link> : inner;
+  return href ? <Link href={href} className="block h-full rounded-xl">{inner}</Link> : inner;
 }
 
 
@@ -149,7 +150,7 @@ type AlertGroupTone = 'critical' | 'warning' | 'info';
 
 const ALERT_TONE_CLASS: Record<AlertGroupTone, string> = {
   critical: 'text-[var(--color-criticality-critical)]',
-  warning: 'text-[var(--color-warning)]',
+  warning: 'text-[var(--color-warning-text)]',
   info: 'text-[var(--color-status-powered_off)]',
 };
 
@@ -193,29 +194,27 @@ function AlertGroup({
   const shown = rows.slice(0, ALERT_ROWS_SHOWN);
   const hidden = rows.length - shown.length;
   return (
-    <div className="flex flex-1 flex-col p-5">
+    <div className="flex flex-col p-5">
       <div className="mb-4 flex items-center gap-2">
         <span className={ALERT_TONE_CLASS[tone]}><AlertGroupIcon tone={tone} /></span>
-        <h4 className="text-sm font-semibold text-[var(--color-text-primary)]">{title}</h4>
-        <span className={cn(monoClass, 'ml-auto text-[0.625rem] uppercase tracking-wider tabular-nums', ALERT_TONE_CLASS[tone])}>{toneLabel}</span>
+        <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">{title}</h3>
+        <span className={cn(monoClass, 'ml-auto text-xs uppercase tracking-wider tabular-nums', ALERT_TONE_CLASS[tone])}>{toneLabel}</span>
       </div>
-      {rows.length === 0 ? (
-        <p className="flex-1 text-sm text-[var(--color-text-tertiary)]">None.</p>
-      ) : (
-        <ul className="mb-4 flex-1 divide-y divide-[var(--color-border-subtle)]">
-          {shown.map((vm) => (
-            <li key={vm.id} className="flex items-center justify-between gap-3 py-2">
-              <Link href={`/inventory/${vm.id}`} className={cn(monoClass, 'min-w-0 truncate text-sm font-medium text-[var(--color-text-primary)] transition-colors hover:text-[var(--color-accent-text)] tabular-nums')}>
-                {vm.name}
-              </Link>
-              <span className={cn(monoClass, 'shrink-0 text-xs tabular-nums')}>{meta(vm)}</span>
-            </li>
-          ))}
-          {hidden > 0 ? (
-            <li className="py-2 text-xs text-[var(--color-text-tertiary)]">+{hidden} more</li>
-          ) : null}
-        </ul>
-      )}
+      <ul className="mb-4 flex-1 divide-y divide-[var(--color-border-subtle)]">
+        {shown.map((vm) => (
+          <li key={vm.id} className="flex items-center justify-between gap-3 py-2">
+            <Link href={`/inventory/${vm.id}`} title={vm.name} className={cn(monoClass, 'min-w-0 flex-1 truncate text-sm font-medium text-[var(--color-text-primary)] transition-colors hover:text-[var(--color-accent-text)] tabular-nums')}>
+              {vm.name}
+            </Link>
+            <span title={meta(vm)} className={cn(monoClass, 'max-w-[50%] shrink-0 truncate text-xs tabular-nums')}>{meta(vm)}</span>
+          </li>
+        ))}
+        {hidden > 0 ? (
+          <li className="py-2 text-xs">
+            <Link href={href} className="font-medium text-[var(--color-accent-text)] hover:underline">+{hidden} more</Link>
+          </li>
+        ) : null}
+      </ul>
       <Link href={href} className={cn(secondaryButtonClass, 'w-full justify-center py-1.5 text-xs')} aria-label={hrefLabel}>
         {hrefLabel}
       </Link>
@@ -235,15 +234,29 @@ function Panel({ title, children, action, className = '' }: { title: string; chi
   );
 }
 
+type InfrastructureState = 'checking' | 'unavailable' | 'risk' | 'attention' | 'empty' | 'operational';
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+
 export function DashboardPage() {
   const statsQ = useQuery({ queryKey: ['dashboard'], queryFn: dashboardApi.getDashboard });
   const arraysQ = useQuery({ queryKey: ['arrays'], queryFn: () => storageApi.listArrays() });
-  const arraysOverThreshold = (arraysQ.data ?? []).filter((a) => a.over_threshold).length;
-  const infrastructureState = arraysQ.isLoading ? 'checking' : arraysQ.isError ? 'unavailable' : arraysOverThreshold > 0 ? 'risk' : 'operational';
 
   const loading = statsQ.isLoading;
   const d = statsQ.data;
   const total = d?.total ?? 0;
+  const arraysOverThreshold = (arraysQ.data ?? []).filter((a) => a.over_threshold).length;
+  const criticalVmAlerts = (d?.decommission_overdue.length ?? 0) + (d?.duplicate_ip.length ?? 0);
+  const reviewVmAlerts = (d?.shutdown_stale.length ?? 0) + (d?.missing_ip.length ?? 0);
+  const alertTotal = criticalVmAlerts + reviewVmAlerts;
+  // Health reads storage AND VM alerts; a failed fetch is "unavailable", never "operational".
+  const infrastructureState: InfrastructureState =
+    loading || arraysQ.isLoading ? 'checking'
+    : arraysOverThreshold + criticalVmAlerts > 0 ? 'risk'
+    : statsQ.isError || arraysQ.isError ? 'unavailable'
+    : reviewVmAlerts > 0 ? 'attention'
+    : total === 0 ? 'empty'
+    : 'operational';
   const byStatus = d?.by_status ?? {};
   const byEnv = d?.by_environment ?? {};
   const byCrit = d?.by_criticality ?? {};
@@ -251,6 +264,8 @@ export function DashboardPage() {
   const totalMem = d?.total_memory_gb ?? 0;
   const totalDisk = d?.total_disk_gb ?? 0;
 
+  const decommissionedCount = byStatus.decommissioned ?? 0;
+  const liveCount = Math.max(0, total - decommissionedCount);
   const runningCount = byStatus.running ?? 0;
   const poweredOffCount = byStatus.powered_off ?? 0;
   const unknownCount = byStatus.unknown ?? 0;
@@ -266,7 +281,7 @@ export function DashboardPage() {
     .sort((a, b) => b[1] - a[1])
     .map(([key, value]) => {
       const norm = key.toLowerCase().replace(/\s+/g, '_');
-      return { key, label: key, value, colorVar: `var(--color-environment-${norm})`, href: `/inventory?environment=${key}` };
+      return { key, label: key.length <= 3 ? key.toUpperCase() : key.replace(/_/g, ' '), value, colorVar: `var(--color-environment-${norm})`, href: `/inventory?environment=${encodeURIComponent(key)}` };
     });
 
   const critOrder = ['critical', 'high', 'medium', 'low'];
@@ -278,13 +293,28 @@ export function DashboardPage() {
     href: `/inventory?criticality=${key}`,
   }));
 
+  const alertGroups = d ? [
+    { key: 'shutdown', title: 'Powered off > 90 days', tone: 'info' as const, toneLabel: 'Stale', rows: d.shutdown_stale,
+      meta: (vm: DashboardAlertVm) => `${vm.days}d shutdown`,
+      href: '/inventory?shutdown_stale=true', hrefLabel: 'View stale shutdowns' },
+    { key: 'overdue', title: 'Past decommission date', tone: 'critical' as const, toneLabel: 'Critical', rows: d.decommission_overdue,
+      meta: (vm: DashboardAlertVm) => `${vm.days}d overdue`,
+      href: '/inventory?decommission_overdue=true', hrefLabel: 'View overdue VMs' },
+    { key: 'noip', title: 'No IP address', tone: 'warning' as const, toneLabel: 'Warning', rows: d.missing_ip,
+      meta: () => 'no IP',
+      href: '/inventory?missing_ip=true', hrefLabel: 'View VMs without IPs' },
+    { key: 'dupip', title: 'Duplicate IP address', tone: 'critical' as const, toneLabel: 'Critical', rows: d.duplicate_ip,
+      meta: (vm: DashboardAlertVm) => vm.detail ?? 'duplicate IP',
+      href: '/inventory?duplicate_ip=true', hrefLabel: 'View VMs with duplicate IPs' },
+  ] : [];
+
   const mem = fmtCapacity(totalMem).split(' ');
   const disk = fmtCapacity(totalDisk).split(' ');
   return (
     <PageTransition>
-      <PageHeader title="Overview" context="Infrastructure" description="Live fleet health, capacity, and operational exceptions." />
+      <PageHeader title="Overview" description="Fleet health, capacity, and operational exceptions." />
       {loading ? (
-        <div className="space-y-6">
+        <div className="space-y-6" aria-busy="true" aria-label="Loading overview">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
             {Array.from({ length: 6 }).map((_, i) => (
               <div key={i} className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
@@ -299,40 +329,57 @@ export function DashboardPage() {
         </div>
       ) : (
         <div className="space-y-6">
-          <div className={cn(
-            "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-[var(--color-border)]/70 p-4 shadow-[var(--shadow-raised)] transition-all",
-            infrastructureState === 'risk'
-              ? "border-[var(--color-criticality-critical)]/40 bg-[var(--color-criticality-critical-bg)] text-[var(--color-text-primary)]"
-              : "bg-[var(--color-surface)]"
-          )}>
+          <div
+            role="status"
+            className={cn(
+              "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-[var(--color-border)]/70 p-4 shadow-[var(--shadow-raised)] transition-all",
+              infrastructureState === 'risk'
+                ? "border-[var(--color-criticality-critical)]/40 bg-[var(--color-criticality-critical-bg)] text-[var(--color-text-primary)]"
+                : "bg-[var(--color-surface)]"
+            )}
+          >
             <div className="flex items-center gap-3">
-              <span className={cn(
+              <span aria-hidden className={cn(
                 "h-3 w-3 shrink-0 rounded-full",
-                infrastructureState === 'risk' ? "bg-[var(--color-criticality-critical)]" : infrastructureState === 'operational' ? "bg-[var(--color-status-running)]" : "bg-[var(--color-text-tertiary)]"
+                infrastructureState === 'risk' ? "bg-[var(--color-criticality-critical)]"
+                  : infrastructureState === 'attention' ? "bg-[var(--color-warning)]"
+                  : infrastructureState === 'operational' ? "bg-[var(--color-status-running)]"
+                  : "bg-[var(--color-text-tertiary)]"
               )} />
               <div>
                 <h2 className="text-sm font-semibold text-[var(--color-text-primary)]">
                   {infrastructureState === 'checking' ? 'Checking infrastructure…'
-                    : infrastructureState === 'unavailable' ? 'Storage status unavailable'
-                    : infrastructureState === 'risk' ? `${arraysOverThreshold} storage array${arraysOverThreshold === 1 ? '' : 's'} exceed usage threshold`
+                    : infrastructureState === 'unavailable' ? (statsQ.isError ? 'Fleet data unavailable' : 'Storage status unavailable')
+                    : infrastructureState === 'risk' ? [
+                        arraysOverThreshold > 0 ? `${arraysOverThreshold} storage ${plural(arraysOverThreshold, 'array exceeds', 'arrays exceed')} usage threshold` : null,
+                        criticalVmAlerts > 0 ? `${criticalVmAlerts} critical VM ${plural(criticalVmAlerts, 'alert', 'alerts')}` : null,
+                      ].filter(Boolean).join(' · ')
+                    : infrastructureState === 'attention' ? `${reviewVmAlerts} VM ${plural(reviewVmAlerts, 'alert needs', 'alerts need')} review`
+                    : infrastructureState === 'empty' ? 'No VMs tracked yet'
                     : 'Fleet operational'}
                 </h2>
                 <p className="text-xs text-[var(--color-text-tertiary)]">
-                  {fmtInt(total)} VMs tracked across clusters and storage arrays
+                  {infrastructureState === 'empty' ? 'Import a CSV or add a VM to start tracking.'
+                    : infrastructureState === 'unavailable' || infrastructureState === 'checking' ? 'Health is unknown until the data loads.'
+                    : `${fmtInt(liveCount)} live ${plural(liveCount, 'VM', 'VMs')} · ${fmtInt(decommissionedCount)} decommissioned`}
                 </p>
               </div>
             </div>
             <div className="flex items-center gap-2">
-              {infrastructureState === 'risk' && (
+              {arraysOverThreshold > 0 ? (
                 <Link href="/storage" className={cn(primaryButtonClass, 'px-3 py-1.5 text-xs bg-[var(--color-criticality-critical)] text-[var(--color-on-danger)] hover:opacity-90')}>
                   View Storage Alerts →
                 </Link>
-              )}
+              ) : null}
+              {criticalVmAlerts > 0 || infrastructureState === 'attention' ? (
+                <Link href="#vm-alerts" className="text-xs font-medium text-[var(--color-accent-text)] hover:underline">Review VM alerts →</Link>
+              ) : null}
+              {infrastructureState === 'empty' ? <Link href="/imports/new" className={cn(primaryButtonClass, 'px-3 py-1.5 text-xs')}>Import VMs →</Link> : null}
               {infrastructureState === 'operational' ? <Link href="/inventory" className="text-xs font-medium text-[var(--color-accent-text)] hover:underline">Open fleet inventory →</Link> : null}
             </div>
           </div>
           {statsQ.isError ? (
-            <div className="mb-4 flex items-center justify-between rounded-xl border border-[var(--color-criticality-critical)]/30 bg-[var(--color-criticality-critical-bg)] p-4 text-sm text-[var(--color-criticality-critical)]">
+            <div role="alert" className="mb-4 flex items-center justify-between rounded-xl border border-[var(--color-criticality-critical)]/30 bg-[var(--color-criticality-critical-bg)] p-4 text-sm text-[var(--color-criticality-critical)]">
               <span>Failed to refresh metrics: {detailMessage(statsQ.error)}</span>
               <button
                 type="button"
@@ -344,17 +391,45 @@ export function DashboardPage() {
             </div>
           ) : null}
 
+          {/* Stats failed: show no zeros as if they were data. The banner and Retry above carry the state. */}
+          {statsQ.isError ? null : (<>
+          {/* Exceptions are the operator's job: they sit directly under the status banner. */}
+          {d && infrastructureState !== 'empty' ? (
+            <section id="vm-alerts" aria-labelledby="vm-alerts-title" className="scroll-mt-20 overflow-hidden rounded-xl border border-[var(--color-border)]/70 bg-[var(--color-surface)] shadow-[var(--shadow-raised)]">
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border)]/70 bg-[var(--color-surface-tertiary)] px-5 py-3">
+                <h2 id="vm-alerts-title" className="text-base font-semibold text-[var(--color-text-primary)]">VM Alerts</h2>
+                <span className={cn(monoClass, 'shrink-0 text-xs tabular-nums', alertTotal > 0 ? 'text-[var(--color-criticality-critical)]' : 'text-[var(--color-text-tertiary)]')}>
+                  {alertTotal > 0 ? `${fmtInt(alertTotal)} active` : 'All clear'}
+                </span>
+              </div>
+              {alertTotal === 0 ? (
+                <p className="px-5 py-4 text-xs text-[var(--color-text-tertiary)]">No stale shutdowns, overdue decommissions, missing IPs, or duplicate IPs.</p>
+              ) : (
+                <>
+                  <div className={cn('-mt-px grid grid-cols-1 [&>*]:border-t [&>*]:border-[var(--color-border)]/70', alertGroups.filter((g) => g.rows.length > 0).length > 1 && 'sm:grid-cols-2 sm:[&>*:nth-child(even)]:border-l')}>
+                    {alertGroups.filter((g) => g.rows.length > 0).map(({ key, ...g }) => <AlertGroup key={key} {...g} />)}
+                  </div>
+                  {alertGroups.some((g) => g.rows.length === 0) ? (
+                    <p className="border-t border-[var(--color-border)]/70 px-5 py-3 text-xs text-[var(--color-text-tertiary)]">
+                      No issues: {alertGroups.filter((g) => g.rows.length === 0).map((g) => g.title).join(' · ')}
+                    </p>
+                  ) : null}
+                </>
+              )}
+            </section>
+          ) : null}
+
           {/* Balanced 6-column Stat Tile Grid */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
             <StatTile label="Total VMs" value={fmtInt(total)} href="/inventory" hint={`${d?.linux ?? 0} Linux · ${d?.windows ?? 0} Windows`} />
             <StatTile label="Running" value={fmtInt(runningCount)} href="/inventory?status=running" hint={`${poweredOffCount} powered off`} />
-            <StatTile label="Allocated vCPU" value={fmtInt(totalVcpu)} unit="cores" />
-            <StatTile label="Allocated Memory" value={mem[0]} unit={mem[1]} />
-            <StatTile label="Provisioned Storage" value={disk[0]} unit={disk[1]} />
+            <StatTile label="Allocated vCPU" value={fmtInt(totalVcpu)} unit="cores" hint="Assigned across all VMs" />
+            <StatTile label="Allocated Memory" value={mem[0]} unit={mem[1]} hint="Assigned across all VMs" />
+            <StatTile label="Provisioned Storage" value={disk[0]} unit={disk[1]} hint="Sum of VM disk sizes" />
             <StatTile
               label="Storage alerts"
               value={fmtInt(arraysOverThreshold)}
-              unit="arrays"
+              unit={plural(arraysOverThreshold, 'array', 'arrays')}
               href="/storage"
               hint={arraysOverThreshold > 0 ? 'above threshold' : 'all within threshold'}
               alertTone={arraysOverThreshold > 0 ? 'critical' : 'normal'}
@@ -388,52 +463,7 @@ export function DashboardPage() {
             </Panel>
           </div>
 
-          {d ? (() => {
-            const groups = [
-              { key: 'shutdown', title: 'Powered off > 90 days', tone: 'info' as const, toneLabel: 'Stale', rows: d.shutdown_stale,
-                meta: (vm: DashboardAlertVm) => `${vm.days}d shutdown`,
-                href: '/inventory?shutdown_stale=true', hrefLabel: 'View stale shutdowns' },
-              { key: 'overdue', title: 'Past decommission date', tone: 'critical' as const, toneLabel: 'Critical', rows: d.decommission_overdue,
-                meta: (vm: DashboardAlertVm) => `${vm.days}d overdue`,
-                href: '/inventory?decommission_overdue=true', hrefLabel: 'View overdue VMs' },
-              { key: 'noip', title: 'No IP address', tone: 'warning' as const, toneLabel: 'Warning', rows: d.missing_ip,
-                meta: () => 'no IP',
-                href: '/inventory?missing_ip=true', hrefLabel: 'View VMs without IPs' },
-              { key: 'dupip', title: 'Duplicate IP address', tone: 'critical' as const, toneLabel: 'Critical', rows: d.duplicate_ip,
-                meta: (vm: DashboardAlertVm) => vm.detail ?? 'duplicate IP',
-                href: '/inventory?duplicate_ip=true', hrefLabel: 'View VMs with duplicate IPs' },
-            ];
-            const total = groups.reduce((n, g) => n + g.rows.length, 0);
-            return (
-              <section className="overflow-hidden rounded-xl border border-[var(--color-border)]/70 bg-[var(--color-surface)] shadow-[var(--shadow-raised)]">
-                <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border)]/70 bg-[var(--color-surface-tertiary)] px-5 py-4">
-                  <div>
-                    <p className={cn(monoClass, 'text-[0.625rem] uppercase tracking-[0.12em] text-[var(--color-text-tertiary)] tabular-nums')}>Infrastructure status</p>
-                    <h2 className="text-base font-semibold text-[var(--color-text-primary)]">VM Alerts</h2>
-                  </div>
-                  <span
-                    className={cn(
-                      monoClass,
-                      'shrink-0 rounded-md px-2 py-1 text-xs tabular-nums',
-                      total > 0 ? 'text-[var(--color-criticality-critical)]' : 'text-[var(--color-text-tertiary)]'
-                    )}
-                  >
-                    {total > 0 ? `${fmtInt(total)} active` : 'All clear'}
-                  </span>
-                </div>
-                {total === 0 ? (
-                  <div className="px-5 py-10 text-center">
-                    <p className="text-sm font-semibold tracking-wide text-[var(--color-status-running)]">All clear</p>
-                    <p className="mt-1 text-xs text-[var(--color-text-tertiary)]">No stale shutdowns, overdue decommissions, missing IPs, or duplicate IPs.</p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 divide-y divide-[var(--color-border)]/70 sm:grid-cols-2 sm:divide-y-0 sm:gap-px sm:bg-[var(--color-border)]/70 lg:grid-cols-4 [&>*]:bg-[var(--color-surface)]">
-                    {groups.map(({ key, ...g }) => <AlertGroup key={key} {...g} />)}
-                  </div>
-                )}
-              </section>
-            );
-          })() : null}
+          </>)}
         </div>
       )}
     </PageTransition>

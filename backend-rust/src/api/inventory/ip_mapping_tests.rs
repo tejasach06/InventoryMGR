@@ -75,11 +75,41 @@ impl Database {
         };
         (database, state)
     }
+
+    async fn start_with_pool(max_connections: u32, acquire_timeout: Duration) -> (Self, AppState) {
+        let (database, setup_pool, url) = Self::start_raw().await;
+        crate::db::migrate(&setup_pool).await.unwrap();
+        setup_pool.close().await;
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(max_connections)
+            .acquire_timeout(acquire_timeout)
+            .connect(&url)
+            .await
+            .unwrap();
+        let state = AppState {
+            pool,
+            settings: Arc::new(Settings {
+                app_env: "test".into(),
+                database_url: url,
+                jwt_secret: "ipmap-regression-fixture-key-not-production".into(),
+                session_cookie_name: "session".into(),
+                csrf_cookie_name: "csrf".into(),
+                secure_cookies: false,
+                cors_origins: Vec::new(),
+                backup_dir: format!("/tmp/{}", database.0),
+                pg_bin_dir: String::new(),
+                host: "127.0.0.1".into(),
+                port: 0,
+            }),
+            database_access: Arc::new(tokio::sync::RwLock::new(())),
+        };
+        (database, state)
+    }
 }
 
 impl Drop for Database {
     fn drop(&mut self) {
-        Self::command(&["rm", "--force", &self.0]);
+        let _ = Command::new("podman").args(["rm", "--force", &self.0]).output();
     }
 }
 
@@ -131,7 +161,7 @@ async fn migration_empty_database_and_schema_verification() {
         .fetch_one(&state.pool)
         .await
         .unwrap();
-    assert_eq!(version, "0027");
+    assert_eq!(version, "0028");
 
     let exists: bool = sqlx::query_scalar("SELECT to_regclass('public.vm_ip_mappings') IS NOT NULL")
         .fetch_one(&state.pool)
@@ -198,7 +228,7 @@ async fn migration_from_0025_preserves_rows_and_zero_inferred_pairs() {
         .fetch_one(&mut *conn)
         .await
         .unwrap();
-    assert_eq!(version, "0027");
+    assert_eq!(version, "0028");
 
     // Existing rows preserved
     let net_count: i64 = sqlx::query_scalar("SELECT count(*) FROM vm_networks WHERE vm_id=$1")
@@ -219,8 +249,12 @@ async fn migration_from_0025_preserves_rows_and_zero_inferred_pairs() {
 async fn load_historical_schema(conn: &mut sqlx::PgConnection, version: &str) {
     const SCHEMA: &str = include_str!("../../../migrations/0001_inventory_schema.sql");
     let marker = format!("-- Running upgrade {version} -> ");
-    let offset = SCHEMA.find(&marker).expect("historical migration boundary");
-    let schema = format!("{}\nCOMMIT;", &SCHEMA[..offset]).leak();
+    let schema = if version == "0027" {
+        SCHEMA
+    } else {
+        let offset = SCHEMA.find(&marker).expect("historical migration boundary");
+        format!("{}\nCOMMIT;", &SCHEMA[..offset]).leak()
+    };
     crate::db::execute_migration(conn, schema).await.unwrap();
 }
 
@@ -285,11 +319,33 @@ async fn migration_0026_to_0027_handles_preexisting_leftover_receipts_table_safe
 
     let revision: String = sqlx::query_scalar("SELECT version_num FROM alembic_version")
         .fetch_one(&pool).await.unwrap();
-    assert_eq!(revision, "0027");
+    assert_eq!(revision, "0028");
 
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM vm_deletion_receipts")
         .fetch_one(&pool).await.unwrap();
     assert_eq!(count, 0, "Stale receipts from before the restore must be purged");
+}
+
+#[tokio::test]
+async fn migration_from_0027_adds_duplicate_ip_index() {
+    let (_db, pool, _url) = Database::start_raw().await;
+    let mut conn = pool.acquire().await.unwrap();
+    load_historical_schema(&mut conn, "0027").await;
+    drop(conn);
+
+    crate::db::migrate(&pool).await.unwrap();
+    crate::db::migrate(&pool).await.unwrap();
+
+    let revision: String = sqlx::query_scalar("SELECT version_num FROM alembic_version")
+        .fetch_one(&pool).await.unwrap();
+    assert_eq!(revision, "0028");
+    let definition: String = sqlx::query_scalar(
+        "SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND indexname='ix_vm_networks_ip_address_role'",
+    ).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        definition,
+        "CREATE INDEX ix_vm_networks_ip_address_role ON public.vm_networks USING btree (ip_address, role)"
+    );
 }
 
 #[tokio::test]
@@ -1060,3 +1116,52 @@ async fn api_malformed_ipv4_rejected_and_cidr_normalized() {
     assert_eq!(vm["networks"][1]["ip_address"], "10.0.0.60");
     assert_eq!(vm["ip_mappings"], json!([{"public_ip": "203.0.113.60", "private_ip": "10.0.0.60"}]));
 }
+
+#[tokio::test]
+async fn list_vms_pool_exhaustion_regression() {
+    let (_db, state) = Database::start_with_pool(3, Duration::from_secs(2)).await;
+    let mut client = Browser::default();
+    assert_eq!(
+        client.request(&state, "POST", "/auth/setup", Some(json!({"email":"admin@example.com","password":"admin-password"}))).await.0,
+        StatusCode::CREATED
+    );
+
+    let (status, _) = client.request(&state, "POST", "/vms", Some(json!({
+        "name": "pool-test-vm",
+        "platform": "vmware",
+        "cluster": "prod",
+        "status": "running",
+        "criticality": "high",
+        "cpu_cores": 2,
+        "memory_mb": 4096
+    }))).await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let app = crate::api::auth::router()
+        .merge(crate::api::accounts::router())
+        .merge(crate::api::inventory::router())
+        .merge(crate::api::auxiliary::router())
+        .with_state(state.clone());
+
+    let mut handles = Vec::new();
+    for _ in 0..30 {
+        let app = app.clone();
+        let cookie = client.cookie.clone();
+        let csrf = client.csrf.clone();
+        handles.push(tokio::spawn(async move {
+            let req = Request::builder()
+                .method("GET")
+                .uri("/vms?limit=50")
+                .header(header::COOKIE, &cookie)
+                .header("x-csrf-token", &csrf)
+                .body(Body::empty())
+                .unwrap();
+            let resp = app.oneshot(req).await.unwrap();
+            resp.status()
+        }));
+    }
+    for handle in handles {
+        assert_eq!(handle.await.unwrap(), StatusCode::OK);
+    }
+}
+

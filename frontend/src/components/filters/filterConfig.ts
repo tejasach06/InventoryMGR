@@ -2,7 +2,7 @@ import { vms as vmsApi } from '../../api/vms';
 import type { Filters, FilterName } from '../../lib/inventoryFilters';
 
 export type AdvancedFilterName = Exclude<FilterName, 'q'>;
-export type DynamicFilterName = 'owner' | 'cluster' | 'node' | 'tag' | 'application';
+export type DynamicFilterName = 'owner' | 'cluster' | 'node' | 'tag' | 'application' | 'os_distribution';
 export type CoreFilterName = 'status' | 'platform' | 'criticality';
 
 export type AdvancedFieldConfig =
@@ -17,6 +17,7 @@ export const advancedFilterConfig: Record<AdvancedFilterName, AdvancedFieldConfi
   cluster: { kind: 'dynamicMultiSelect' },
   node: { kind: 'dynamicMultiSelect' },
   os_family: { kind: 'multiSelect', options: ['linux', 'windows', 'undefined'] as const, labels: { undefined: 'Undefined' } },
+  os_distribution: { kind: 'dynamicMultiSelect' },
   owner: { kind: 'dynamicMultiSelect' },
   application: { kind: 'dynamicMultiSelect' },
   tag: { kind: 'dynamicMultiSelect' },
@@ -38,6 +39,7 @@ export const advancedFilterLabels: Record<AdvancedFilterName, string> = {
   cluster: 'Cluster',
   node: 'Node',
   os_family: 'OS Family',
+  os_distribution: 'OS distribution',
   owner: 'Owner',
   application: 'Application',
   tag: 'Tag',
@@ -57,7 +59,7 @@ export const filterGroups: { label: string; filters: AdvancedFilterName[] }[] = 
   { label: 'Core', filters: ['status', 'platform', 'criticality'] },
   { label: 'Infrastructure', filters: ['cluster', 'node', 'ip_role'] },
   { label: 'State', filters: ['health', 'shutdown_stale', 'decommission_overdue', 'missing_ip', 'duplicate_ip'] },
-  { label: 'Ownership & Environment', filters: ['environment', 'owner', 'os_family', 'application', 'tag'] },
+  { label: 'Ownership & Environment', filters: ['environment', 'owner', 'os_family', 'os_distribution', 'application', 'tag'] },
   { label: 'Features', filters: ['monitoring_enabled', 'pmp_enabled'] },
 ];
 
@@ -69,7 +71,7 @@ export const coreFilterTypes: Record<CoreFilterName, 'status' | 'criticality' | 
   criticality: 'criticality',
 };
 
-export const dynamicFilterNames = ['owner', 'cluster', 'node', 'tag', 'application'] as const;
+export const dynamicFilterNames = ['owner', 'cluster', 'node', 'tag', 'application', 'os_distribution'] as const;
 
 export const dynamicFetchers: Record<DynamicFilterName, () => Promise<string[]>> = {
   owner: vmsApi.listVmOwners,
@@ -77,6 +79,7 @@ export const dynamicFetchers: Record<DynamicFilterName, () => Promise<string[]>>
   node: vmsApi.listVmNodes,
   tag: vmsApi.listVmTags,
   application: vmsApi.listVmApplications,
+  os_distribution: vmsApi.listVmOsDistributions,
 };
 
 export const emptyFilterState: Filters = {
@@ -89,6 +92,7 @@ export const emptyFilterState: Filters = {
   monitoring_enabled: [],
   node: [],
   os_family: [],
+  os_distribution: [],
   owner: [],
   pmp_enabled: [],
   tag: [],

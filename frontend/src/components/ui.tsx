@@ -2,7 +2,7 @@
 
 import { ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { cn } from '../lib/classNames';
-import { useModalOverlay } from '../hooks/useModalOverlay';
+import { useOverlayFocus } from '../hooks/useOverlayFocus';
 
 export const primaryButtonClass = 'inline-flex items-center gap-2 justify-center rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-on-accent)] transition-all duration-150 hover:bg-[var(--color-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-[var(--color-surface)] disabled:cursor-not-allowed disabled:opacity-60 active:scale-[0.98]';
 export const secondaryButtonClass = 'inline-flex items-center gap-2 justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2 text-sm font-medium text-[var(--color-text-secondary)] transition-all duration-150 hover:bg-[var(--color-surface-tertiary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-[var(--color-surface)] disabled:cursor-not-allowed disabled:opacity-60 active:scale-[0.98]';
@@ -72,7 +72,10 @@ export function Badge({
   const requestedValue = tone?.type === 'neutral' ? null : (tone?.value ?? value);
   const normalized = requestedValue?.toLowerCase().replace(/\s+/g, '_') ?? '';
   const semantic = requestedType !== null && semanticValues[requestedType].has(normalized);
-  const fg = semantic ? `var(--color-${requestedType}-${normalized})` : 'var(--color-text-secondary)';
+  // Prefer the AA-safe text token; fall back to the base token (still used for dots and fills).
+  const base = `var(--color-${requestedType}-${normalized})`;
+  const fg = semantic ? `var(--color-${requestedType}-${normalized}-text, ${base})` : 'var(--color-text-secondary)';
+  const dot = semantic ? base : fg;
   const bg = semantic ? `var(--color-${requestedType}-${normalized}-bg)` : 'var(--color-surface-tertiary)';
 
   return (
@@ -88,7 +91,7 @@ export function Badge({
         borderColor: semantic ? `color-mix(in srgb, ${fg} 35%, transparent)` : 'var(--color-border)',
       } as React.CSSProperties}
     >
-      <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: fg }} aria-hidden="true" />
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: dot }} aria-hidden="true" />
       {value}
     </span>
   );
@@ -269,7 +272,7 @@ export function Drawer({
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  useModalOverlay({ open, onClose, containerRef: panelRef, initialFocusRef: closeRef });
+  useOverlayFocus({ open, onClose, containerRef: panelRef, initialFocusRef: closeRef });
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
@@ -398,7 +401,7 @@ export function ConfirmDialog({
     if (!holdInFlight.current) onCancel();
   }, [onCancel]);
 
-  useModalOverlay({ open, onClose: cancel, containerRef, initialFocusRef: cancelRef });
+  useOverlayFocus({ open, onClose: cancel, containerRef, initialFocusRef: cancelRef });
 
   async function confirmHold() {
     if (!onHoldConfirm || holdInFlight.current) return;
@@ -578,11 +581,11 @@ export function SectionNav({ titles }: { titles: string[] }) {
 }
 
 /* ProgressBar — progress indicator with semantic color */
-export function ProgressBar({ value, label, colorVar = 'var(--color-text-secondary)' }: { value: number; label: string; colorVar?: string }) {
+export function ProgressBar({ value, label, colorVar = 'var(--color-text-secondary)', role = 'progressbar' }: { value: number; label: string; colorVar?: string; role?: 'progressbar' | 'meter' }) {
   const pct = Math.max(0, Math.min(100, value));
   return (
     <div
-      role="progressbar"
+      role={role}
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
@@ -596,21 +599,16 @@ export function ProgressBar({ value, label, colorVar = 'var(--color-text-seconda
 }
 
 /* Chip for filter bar */
-export function FilterChip({ label, value, onRemove, type = 'status' }: { label: string; value: string; onRemove: () => void; type?: 'status' | 'criticality' | 'environment' | 'platform' | 'os_family' }) {
-  const normalized = value.toLowerCase().replace(/\s+/g, '_');
+// One neutral style for every active filter: the value's own color already lives on the row badges,
+// so chips stay equal in weight instead of shouting (or vanishing) per value.
+export function FilterChip({ label, value, onRemove }: { label: string; value: string; onRemove: () => void; type?: 'status' | 'criticality' | 'environment' | 'platform' | 'os_family' }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition-all duration-200 animate-pill-pop',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-[var(--color-surface)]'
+        'inline-flex items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-secondary)] px-3 py-1.5 text-sm font-medium text-[var(--color-text-primary)] transition-colors duration-200',
       )}
-      style={{
-        backgroundColor: `var(--color-${type}-${normalized}-bg)`,
-        color: `var(--color-${type}-${normalized})`,
-        borderColor: `var(--color-${type}-${normalized})`,
-      } as React.CSSProperties}
     >
-      <span><span className="opacity-75 font-medium">{label}:</span>{value}</span>
+      <span><span className="text-[var(--color-text-tertiary)]">{label}: </span>{value}</span>
       <button
         type="button"
         onClick={onRemove}

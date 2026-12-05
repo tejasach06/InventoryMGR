@@ -52,7 +52,6 @@ describe('DashboardPage', () => {
     renderWithProviders(<DashboardPage />);
 
     expect(await screen.findByText('VM Alerts')).toBeInTheDocument();
-    expect(screen.getByText('Infrastructure status')).toBeInTheDocument();
     expect(screen.getByText('4 active')).toBeInTheDocument();
 
     expect(screen.getByText('Powered off > 90 days')).toBeInTheDocument();
@@ -147,11 +146,58 @@ describe('DashboardPage', () => {
     expect(within(section).getByRole('img').querySelectorAll('circle[stroke="var(--color-status-unknown)"]')).toHaveLength(0);
   });
 
-  it('renders all clear state when all alert lists are empty', async () => {
+  it('says all clear and operational only when VMs exist and no alerts are active', async () => {
+    vi.spyOn(dashboardApi, 'getDashboard').mockResolvedValue({ ...stats, total: 10, by_status: { running: 8, decommissioned: 2 } });
+    vi.spyOn(vmsApi, 'listVms').mockResolvedValue(emptyVms);
+    vi.spyOn(storageApi, 'listArrays').mockResolvedValue([]);
+    renderWithProviders(<DashboardPage />);
+    expect(await screen.findByText('Fleet operational')).toBeInTheDocument();
+    expect(screen.getByText('All clear')).toBeInTheDocument();
+    expect(screen.getByText('8 live VMs · 2 decommissioned')).toBeInTheDocument();
+  });
+
+  it('shows a no-data state with an import link instead of all clear on an empty fleet', async () => {
     vi.spyOn(dashboardApi, 'getDashboard').mockResolvedValue(stats);
     vi.spyOn(vmsApi, 'listVms').mockResolvedValue(emptyVms);
     vi.spyOn(storageApi, 'listArrays').mockResolvedValue([]);
     renderWithProviders(<DashboardPage />);
-    expect((await screen.findAllByText('All clear')).length).toBeGreaterThan(0);
+    expect(await screen.findByText('No VMs tracked yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Import VMs/ })).toHaveAttribute('href', '/imports/new');
+    expect(screen.queryByText('All clear')).not.toBeInTheDocument();
+    expect(screen.queryByText('Fleet operational')).not.toBeInTheDocument();
+  });
+
+  it('raises the banner to risk for critical VM alerts even when storage is fine', async () => {
+    vi.spyOn(dashboardApi, 'getDashboard').mockResolvedValue({
+      ...stats, total: 5,
+      duplicate_ip: [{ id: 'vm-4', name: 'dupip-vm-4', environment: 'production', days: 0, detail: '10.2.2.2' }],
+    });
+    vi.spyOn(vmsApi, 'listVms').mockResolvedValue(emptyVms);
+    vi.spyOn(storageApi, 'listArrays').mockResolvedValue([array(false, 'a1')]);
+    renderWithProviders(<DashboardPage />);
+    expect(await screen.findByText('1 critical VM alert')).toBeInTheDocument();
+    expect(screen.queryByText('Fleet operational')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Review VM alerts/ })).toHaveAttribute('href', '#vm-alerts');
+  });
+
+  it('shows Unknown health and no zeroed tiles when the stats request fails', async () => {
+    vi.spyOn(dashboardApi, 'getDashboard').mockRejectedValue(new Error('boom'));
+    vi.spyOn(vmsApi, 'listVms').mockResolvedValue(emptyVms);
+    vi.spyOn(storageApi, 'listArrays').mockResolvedValue([]);
+    renderWithProviders(<DashboardPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Failed to refresh metrics/);
+    expect(screen.getByText('Fleet data unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('Total VMs')).not.toBeInTheDocument();
+    expect(screen.queryByText('All clear')).not.toBeInTheDocument();
+  });
+
+  it('collapses empty alert groups into one line and links +N more to the filtered list', async () => {
+    const many = Array.from({ length: 7 }, (_, i) => ({ id: `s${i}`, name: `stale-${i}`, environment: 'production' as const, days: 100 + i }));
+    vi.spyOn(dashboardApi, 'getDashboard').mockResolvedValue({ ...stats, total: 7, shutdown_stale: many });
+    vi.spyOn(vmsApi, 'listVms').mockResolvedValue(emptyVms);
+    vi.spyOn(storageApi, 'listArrays').mockResolvedValue([]);
+    renderWithProviders(<DashboardPage />);
+    expect(await screen.findByText(/No issues: Past decommission date · No IP address · Duplicate IP address/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '+2 more' })).toHaveAttribute('href', '/inventory?shutdown_stale=true');
   });
 });

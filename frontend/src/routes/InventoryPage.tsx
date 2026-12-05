@@ -22,7 +22,9 @@ import {
   TableSkeleton,
   primaryButtonClass,
   secondaryButtonClass,
+  selectClass,
 } from '../components/ui';
+import { COLUMN_LABELS } from '../lib/columns';
 import { useColumnPreferences } from '../hooks/useColumnPreferences';
 import { InventoryToolbar } from '../components/InventoryToolbar';
 import { ExportDrawer } from '../components/ExportDrawer';
@@ -30,12 +32,15 @@ import { columnsFromList } from '../lib/exportOptions';
 import { PaginationFooter } from '../components/PaginationFooter';
 import {
   PAGE_SIZE_STORAGE_KEY,
+  SORTABLE_COLUMNS,
   emptyFilters,
   filterNames,
   filtersFromParams,
   hasActiveFilters,
+  humanize,
   paramsFromFilters,
   queryParamsFor,
+  toApiSortKey,
   viewFromParams,
 } from '../lib/inventoryFilters';
 import type { Filters, ViewState } from '../lib/inventoryFilters';
@@ -46,6 +51,7 @@ export {
   DEFAULT_PAGE_SIZE,
   PAGE_SIZE_STORAGE_KEY,
   SORTABLE_COLUMNS,
+  toApiSortKey,
   advancedFilterNames,
   coreFilterNames,
   filterNames,
@@ -54,6 +60,8 @@ export {
 } from '../lib/inventoryFilters';
 export type { FilterName, Filters, ViewState } from '../lib/inventoryFilters';
 
+
+const DENSITY_STORAGE_KEY = 'inventory-density';
 
 export function InventoryPage() {
   const user = useCurrentUser();
@@ -80,6 +88,15 @@ export function InventoryPage() {
   const [deleteError, setDeleteError] = useState<string>();
   const queryClient = useQueryClient();
   const [exportOpen, setExportOpen] = useState(false);
+  const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable');
+  // Read after mount so server and client render the same first paint.
+  useEffect(() => {
+    if (window.localStorage.getItem(DENSITY_STORAGE_KEY) === 'compact') setDensity('compact');
+  }, []);
+  function changeDensity(next: 'comfortable' | 'compact') {
+    setDensity(next);
+    window.localStorage.setItem(DENSITY_STORAGE_KEY, next);
+  }
   const { columns: colPrefs, visibleColumns, toggleColumn, reorderColumns, resetToDefault } = useColumnPreferences('inventory-list');
 
   const updateVmCellMutation = useMutation({
@@ -118,8 +135,9 @@ export function InventoryPage() {
   }
 
   function handleSort(key: string) {
+    const apiSortKey = toApiSortKey(key);
     // asc -> desc -> unsorted, the existing three-state cycle.
-    if (view.sort !== key) pushView({ ...view, sort: key, dir: 'asc', page: 1 });
+    if (view.sort !== apiSortKey) pushView({ ...view, sort: apiSortKey, dir: 'asc', page: 1 });
     else if (view.dir === 'asc') pushView({ ...view, dir: 'desc', page: 1 });
     else pushView({ ...view, sort: null, dir: 'asc', page: 1 });
   }
@@ -196,6 +214,14 @@ export function InventoryPage() {
     const params = paramsFromFilters(emptyFilters(), { ...viewFromParams(searchParams), page: 1 });
     router.replace(params.toString() ? `${pathname}?${params.toString()}` : pathname);
   }
+
+  // `q` is one of filterNames, so hasActiveFilters() is also true for a search alone; split the two for copy.
+  const hasSearch = filters.q.length > 0;
+  const hasFacets = filterNames.some((name) => name !== 'q' && filters[name].length > 0);
+  const sortOptions = useMemo(
+    () => [...SORTABLE_COLUMNS].map((key) => ({ value: toApiSortKey(key), label: COLUMN_LABELS[key] ?? humanize(key) })),
+    [],
+  );
 
   const items = vms.data?.items ?? [];
   const canDeleteSelected = user.role === 'admin' && !selectAllMatching && items.some((vm) => selectedIds.has(vm.id));
@@ -326,7 +352,6 @@ export function InventoryPage() {
       <section className={cn((selectedIds.size > 0 || selectAllMatching) && 'pb-28')}>
         <PageHeader
           title="Inventory"
-          context="Virtual machines"
           description="Search, compare, and update the documented fleet."
           actions={
             <div className="flex flex-wrap items-center gap-2">
@@ -377,6 +402,59 @@ export function InventoryPage() {
         {vms.isLoading ? <TableSkeleton rows={8} cols={7} /> : null}
         {vms.data && vms.data.items.length > 0 ? (
           <>
+            {/* Count beside the controls, not below the fold. Density is a table-only setting. */}
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <p className="text-sm text-[var(--color-text-secondary)]" aria-live="polite">
+                <span className="font-semibold tabular-nums text-[var(--color-text-primary)]">{total.toLocaleString()}</span> {total === 1 ? 'VM' : 'VMs'}
+                {selectedIds.size > 0 ? <span className="text-[var(--color-text-tertiary)]"> · {selectedIds.size} selected</span> : null}
+              </p>
+              <div role="group" aria-label="Row density" className="hidden items-center rounded-lg border border-[var(--color-border)] p-0.5 text-xs lg:flex">
+                {(['comfortable', 'compact'] as const).map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    aria-pressed={density === d}
+                    onClick={() => changeDensity(d)}
+                    className={cn('rounded-md px-2.5 py-1 font-medium capitalize transition-colors', density === d ? 'bg-[var(--color-surface-tertiary)] text-[var(--color-text-primary)]' : 'text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]')}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {/* Below lg the table becomes cards: give them the sort and select-page controls the table headers carry. */}
+            <div className="mb-3 flex flex-wrap items-center gap-2 lg:hidden">
+              <label className="flex min-h-11 items-center gap-2 pr-2 text-sm text-[var(--color-text-secondary)]">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-[var(--color-accent)]"
+                  checked={pageFullySelected}
+                  onChange={() => toggleSelectAll(items.map((vm) => vm.id))}
+                  aria-label="Select all VMs on this page"
+                />
+                Select page
+              </label>
+              <label className="ml-auto flex items-center gap-2 text-sm text-[var(--color-text-secondary)]">
+                Sort
+                <select
+                  className={cn(selectClass, 'min-h-11 w-auto py-1')}
+                  value={view.sort ?? ''}
+                  onChange={(e) => pushView({ ...view, sort: e.currentTarget.value || null, dir: 'asc', page: 1 })}
+                >
+                  <option value="">Default</option>
+                  {sortOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>
+              <button
+                type="button"
+                className={cn(secondaryButtonClass, 'min-h-11 px-3')}
+                disabled={!view.sort}
+                onClick={() => pushView({ ...view, dir: view.dir === 'asc' ? 'desc' : 'asc', page: 1 })}
+                aria-label={`Sort direction: ${view.dir === 'asc' ? 'ascending' : 'descending'}. Activate to reverse.`}
+              >
+                {view.dir === 'asc' ? '↑ Asc' : '↓ Desc'}
+              </button>
+            </div>
             <div className="hidden lg:block">
               <VmTable
                 vms={vms.data.items}
@@ -389,11 +467,12 @@ export function InventoryPage() {
                 onSort={handleSort}
                 canEdit={canCreateVm}
                 onUpdateCell={handleUpdateCell}
+                density={density}
               />
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:hidden">
               {vms.data.items.map((vm) => (
-                <VmCard key={vm.id} vm={vm} />
+                <VmCard key={vm.id} vm={vm} selected={selectedIds.has(vm.id)} onToggle={toggleSelect} />
               ))}
             </div>
           </>
@@ -410,13 +489,15 @@ export function InventoryPage() {
         {vms.data && vms.data.items.length === 0 ? (
           hasActiveFilters(filters) ? (
             <EmptyState
-              title="No VMs match these filters"
-              body="Try loosening a filter or clearing them entirely — nothing in the fleet matches the current combination."
-              actions={
+              title={hasSearch && !hasFacets ? `No VMs match “${filters.q.join(' ')}”` : hasSearch ? `No VMs match “${filters.q.join(' ')}” with these filters` : 'No VMs match these filters'}
+              body={hasSearch && !hasFacets
+                ? 'Check the spelling, or search by a different name, IP or hostname.'
+                : 'Try loosening a filter or clearing them all. Nothing in the fleet matches the current combination.'}
+              actions={hasFacets ? (
                 <button type="button" className={primaryButtonClass} onClick={clearFilters}>
                   Clear all filters
                 </button>
-              }
+              ) : undefined}
             />
           ) : (
             <EmptyState
