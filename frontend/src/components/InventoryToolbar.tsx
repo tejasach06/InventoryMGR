@@ -83,7 +83,7 @@ export function InventoryToolbar({
               onChange={(e) => commitSearch(e.currentTarget.value)}
               onKeyDown={handleSearchKeyDown}
               placeholder="Search by name, IP, hostname…"
-              className={cn(inputClass, 'pl-10 pr-10')}
+              className={cn(inputClass, 'pl-10 pr-10 [&::-webkit-search-cancel-button]:appearance-none')}
               aria-label="Search VMs"
             />
             {searchQuery && (
