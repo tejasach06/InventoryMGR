@@ -2,3 +2,8 @@ target
 .accounts-target
 .git
 .env
+.env.*
+!.env.example
+backups/
+*.pem
+*.key

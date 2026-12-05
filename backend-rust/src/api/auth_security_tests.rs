@@ -790,3 +790,40 @@ fn maximum_auth_field_lengths_remain_accepted() {
         assert!(validate_fields(&mut payload, fields, &[], &[json!("body")]).is_empty());
     }
 }
+
+#[tokio::test]
+#[ignore = "requires Podman; creates and removes its own PostgreSQL 17 container"]
+async fn cluster_and_array_delete_require_admin_while_editors_still_create_and_patch() {
+    let (_database, state) = Database::start().await;
+    let mut admin = Browser::default();
+    assert_eq!(admin.request(&state, "POST", "/auth/setup", Some(json!({"email":"admin@example.com","password":"admin-password"}))).await.0, StatusCode::CREATED);
+    let (status, _) = admin.request(&state, "POST", "/users", Some(json!({"email":"editor@example.com","password":"user-password","role":"editor"}))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let mut editor = Browser::default();
+    assert_eq!(editor.login(&state, "editor@example.com", "user-password").await, StatusCode::OK);
+    for (collection, payload) in [("/clusters", json!({"name":"c1"})), ("/storage/arrays", json!({"name":"a1","vendor":"netapp"}))] {
+        let (status, created) = editor.request(&state, "POST", collection, Some(payload)).await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        let path = format!("{collection}/{}", created["id"].as_str().unwrap());
+        assert_eq!(editor.request(&state, "PATCH", &path, Some(json!({"description":"edited"}))).await.0, StatusCode::OK);
+        assert_eq!(editor.request(&state, "DELETE", &path, None).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(admin.request(&state, "GET", &path, None).await.0, StatusCode::OK);
+        assert_eq!(admin.request(&state, "DELETE", &path, None).await.0, StatusCode::NO_CONTENT);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Podman; creates and removes its own PostgreSQL 17 container"]
+async fn login_failure_is_identical_for_unknown_email_and_wrong_password() {
+    let (_database, state) = Database::start().await;
+    let mut admin = Browser::default();
+    assert_eq!(admin.request(&state, "POST", "/auth/setup", Some(json!({"email":"admin@example.com","password":"admin-password"}))).await.0, StatusCode::CREATED);
+    let attempt = |email: &'static str| {
+        let state = state.clone();
+        async move { Browser::default().request(&state, "POST", "/auth/login", Some(json!({"email":email,"password":"wrong-password"}))).await }
+    };
+    let known = attempt("admin@example.com").await;
+    let unknown = attempt("nobody@example.com").await;
+    assert_eq!(known.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(known, unknown);
+}

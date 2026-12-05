@@ -4,7 +4,7 @@ use crate::{
         ldap,
         security::{
             create_refresh_token, create_session_token, decode_refresh_token, derive_csrf_token,
-            credential_fingerprint, hash_password, verify_password,
+            credential_fingerprint, dummy_verify, hash_password, verify_password,
         },
     },
     models::user::User,
@@ -213,9 +213,13 @@ async fn login(
         .map_err(db)?;
     let user = match local {
         Some(u) if u.auth_source == "local" => {
-            (u.is_active && verify_password(&payload.password, &u.password_hash)).then_some(u)
+            let verified = verify_password(&payload.password, &u.password_hash);
+            (u.is_active && verified).then_some(u)
         }
-        Some(u) if !u.is_active || u.auth_source != "ldap" => None,
+        Some(u) if !u.is_active || u.auth_source != "ldap" => {
+            dummy_verify(&payload.password);
+            None
+        }
         _ => {
             if let Some(config) = ldap::config(&state.pool).await?.filter(|c| c.enabled) {
                 rate(&state, ldap::lookup_filter(&config, &email), "ldap-login", 10)?;
@@ -230,6 +234,7 @@ async fn login(
                     None
                 }
             } else {
+                dummy_verify(&payload.password);
                 None
             }
         }

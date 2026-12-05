@@ -5,6 +5,10 @@ node_modules
 **/node_modules
 .next
 .env*
+!.env.example
+backups/
+*.pem
+*.key
 *.md
 *.log
 *.tmp

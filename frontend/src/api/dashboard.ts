@@ -3,6 +3,6 @@ import type { DashboardStats, ReportSummary } from './types';
 
 export const dashboard = {
   getDashboard: () => apiRequest<DashboardStats>('/dashboard'),
-  reportUrl: (name: string) => `${API_PREFIX}/reports/${name}?format=csv`,
+  reportUrl: (name: string) => `${API_PREFIX}/reports/${encodeURIComponent(name)}?format=csv`,
   getReportSummary: () => apiRequest<ReportSummary>('/reports/summary'),
 };

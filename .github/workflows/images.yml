@@ -6,9 +6,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
-permissions:
-  contents: read
-  packages: write
+permissions: {}
 
 concurrency:
   group: images-${{ github.ref }}
@@ -18,6 +16,9 @@ jobs:
   build-push:
     # VM101 self-hosted runner (Podman only, no hosted runners).
     runs-on: [self-hosted, linux, vm101]
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -26,6 +27,7 @@ jobs:
           - { name: frontend, context: frontend }
           - { name: postgres, context: postgres }
     steps:
+      # TODO: pin actions/checkout@v7 to its full 40-char commit SHA (cannot resolve offline)
       - uses: actions/checkout@v7
 
       - name: Build and push ${{ matrix.name }}

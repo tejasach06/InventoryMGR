@@ -1,17 +1,22 @@
 ---
 services:
   db:
-    image: ghcr.io/tejasach06/inventorymgr-postgres:${IMAGE_TAG:-latest}
+    # For registry deployments, pin by immutable @sha256:... digest.
+    image: ghcr.io/tejasach06/inventorymgr-postgres:${IMAGE_TAG:-0.1.0}
     build:
       context: ./postgres
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-inventorymgr}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-inventorymgr}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      APP_DB_USER: ${APP_DB_USER:-inventorymgr_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}}
+    # Database port is not published by default; backend reaches db on backend_net.
+    # For host access, add a docker-compose.override.yml publishing 127.0.0.1:${POSTGRES_PORT:-5432}:5432.
+    networks:
+      - backend_net
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -20,7 +25,7 @@ services:
       timeout: 5s
       retries: 5
   backend:
-    image: ghcr.io/tejasach06/inventorymgr-backend:${IMAGE_TAG:-latest}
+    image: ghcr.io/tejasach06/inventorymgr-backend:${IMAGE_TAG:-0.1.0}
     build:
       context: ./backend-rust
       dockerfile: Dockerfile
@@ -28,15 +33,19 @@ services:
     stop_grace_period: 30s
     userns_mode: "${USERNS_MODE:-keep-id:uid=1000,gid=1000}"
     ports:
-      - "${BACKEND_PORT:-8000}:8000"
+      - "${BIND_ADDR:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
     environment:
-      APP_ENV: ${APP_ENV:-development}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-inventorymgr}:${POSTGRES_PASSWORD:-password}@db:5432/${POSTGRES_DB:-inventorymgr}
-      JWT_SECRET: ${JWT_SECRET:-replace-with-32-byte-random-secret}
+      APP_ENV: ${APP_ENV:-production}
+      DATABASE_URL: postgresql://${APP_DB_USER:-inventorymgr_app}:${APP_DB_PASSWORD:-${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}}@db:5432/${POSTGRES_DB:-inventorymgr}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       BACKUP_DIR: /var/lib/inventorymgr/backups
       SESSION_COOKIE_NAME: ${SESSION_COOKIE_NAME:-inventorymgr_session}
       CSRF_COOKIE_NAME: ${CSRF_COOKIE_NAME:-inventorymgr_csrf}
+    networks:
+      - frontend_net
+      - backend_net
     volumes:
+      # Keep ./backups mode 0700; archives contain full database contents.
       - ./backups:/var/lib/inventorymgr/backups:z
     depends_on:
       db:
@@ -56,7 +65,7 @@ services:
         - action: rebuild
           path: backend-rust
   frontend:
-    image: ghcr.io/tejasach06/inventorymgr-frontend:${IMAGE_TAG:-latest}
+    image: ghcr.io/tejasach06/inventorymgr-frontend:${IMAGE_TAG:-0.1.0}
     build:
       context: ./frontend
       dockerfile: Dockerfile
@@ -64,8 +73,14 @@ services:
         INVENTORYMGR_API_URL: http://backend:8000
     restart: unless-stopped
     user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
-      - "${FRONTEND_PORT:-3000}:3000"
+      - "${BIND_ADDR:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
+    networks:
+      - frontend_net
     environment:
       INVENTORYMGR_API_URL: http://backend:8000
       CSRF_COOKIE_NAME: ${CSRF_COOKIE_NAME:-inventorymgr_csrf}
@@ -86,5 +101,9 @@ services:
       watch:
         - action: rebuild
           path: frontend/Dockerfile
+networks:
+  frontend_net: {}
+  backend_net:
+    internal: true
 volumes:
   pgdata:

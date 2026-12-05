@@ -13,20 +13,46 @@ pub struct Settings {
     pub host: String,
     pub port: u16,
 }
+const PLACEHOLDER_JWT_SECRET: &str = "replace-with-32-byte-random-secret";
+const MIN_JWT_SECRET_BYTES: usize = 32;
+
+/// Only an explicit APP_ENV=test may run with a weak secret (unit tests).
+fn validate_jwt_secret(app_env: &str, secret: &str) -> Result<(), &'static str> {
+    if app_env == "test" {
+        return Ok(());
+    }
+    if secret.is_empty() || secret == PLACEHOLDER_JWT_SECRET {
+        return Err("JWT_SECRET must be set to a strong random value");
+    }
+    if secret.len() < MIN_JWT_SECRET_BYTES {
+        return Err("JWT_SECRET must be at least 32 bytes");
+    }
+    Ok(())
+}
+
 impl Settings {
     pub fn from_env() -> Self {
         dotenvy::from_filename("../.env").ok();
         dotenvy::dotenv().ok();
-        let get = |key: &str, default: &str| env::var(key).unwrap_or_else(|_| default.to_owned());
+        Self::from_vars(|key| env::var(key).ok())
+    }
+    fn from_vars(var: impl Fn(&str) -> Option<String>) -> Self {
+        let get = |key: &str, default: &str| var(key).unwrap_or_else(|| default.to_owned());
         let app_env = get("APP_ENV", "development");
-        let jwt_secret = get("JWT_SECRET", "replace-with-32-byte-random-secret");
-        if !matches!(app_env.as_str(), "development" | "test")
-            && (jwt_secret.is_empty() || jwt_secret == "replace-with-32-byte-random-secret")
-        {
-            panic!("JWT_SECRET must be set to a strong random value in production");
+        let jwt_secret = get("JWT_SECRET", PLACEHOLDER_JWT_SECRET);
+        if let Err(reason) = validate_jwt_secret(&app_env, &jwt_secret) {
+            panic!("{reason}");
         }
+        // Secure cookies are off by default only where plain-http local use is expected.
+        let secure_default = !matches!(app_env.as_str(), "development" | "test");
+        let secure_cookies = match var("COOKIE_SECURE").map(|v| v.trim().to_ascii_lowercase()) {
+            None => secure_default,
+            Some(v) if v == "true" => true,
+            Some(v) if v == "false" => false,
+            Some(_) => panic!("COOKIE_SECURE must be true or false"),
+        };
         Self {
-            secure_cookies: app_env == "production",
+            secure_cookies,
             app_env,
             database_url: get(
                 "DATABASE_URL",
@@ -50,5 +76,43 @@ impl Settings {
             host: get("HOST", "0.0.0.0"),
             port: get("PORT", "8000").parse().unwrap_or(8000),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn settings(vars: &'static [(&'static str, &'static str)]) -> Settings {
+        Settings::from_vars(|key| vars.iter().find(|(k, _)| *k == key).map(|(_, v)| (*v).to_owned()))
+    }
+    const STRONG: &str = "0123456789abcdef0123456789abcdef";
+    #[test]
+    fn weak_jwt_secrets_are_rejected_outside_test() {
+        for env in ["development", "production", "staging"] {
+            for secret in ["", PLACEHOLDER_JWT_SECRET, "too-short", "0123456789abcdef0123456789abcde"] {
+                assert!(validate_jwt_secret(env, secret).is_err(), "{env} accepted {secret:?}");
+            }
+            assert!(validate_jwt_secret(env, STRONG).is_ok());
+        }
+        assert!(validate_jwt_secret("test", "").is_ok());
+    }
+    #[test]
+    #[should_panic(expected = "JWT_SECRET")]
+    fn missing_secret_panics_in_default_env() {
+        settings(&[]);
+    }
+    #[test]
+    fn cookie_secure_defaults_and_override() {
+        assert!(!settings(&[("APP_ENV", "test")]).secure_cookies);
+        assert!(!settings(&[("APP_ENV", "development"), ("JWT_SECRET", STRONG)]).secure_cookies);
+        assert!(settings(&[("APP_ENV", "production"), ("JWT_SECRET", STRONG)]).secure_cookies);
+        assert!(settings(&[("APP_ENV", "staging"), ("JWT_SECRET", STRONG)]).secure_cookies);
+        assert!(settings(&[("APP_ENV", "test"), ("COOKIE_SECURE", "true")]).secure_cookies);
+        assert!(!settings(&[("APP_ENV", "production"), ("JWT_SECRET", STRONG), ("COOKIE_SECURE", "false")]).secure_cookies);
+    }
+    #[test]
+    #[should_panic(expected = "COOKIE_SECURE")]
+    fn invalid_cookie_secure_panics() {
+        settings(&[("APP_ENV", "test"), ("COOKIE_SECURE", "maybe")]);
     }
 }

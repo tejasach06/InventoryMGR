@@ -15,12 +15,15 @@ Runtime configuration comes from environment variables. See `.env.example`.
 
 | Variable | Purpose |
 |---|---|
-| `APP_ENV` | `development` or `production`. Use `production` only over HTTPS because session cookies require a secure connection. |
-| `DATABASE_URL` | PostgreSQL connection string. |
-| `JWT_SECRET` | Random signing and encryption secret. `just env` generates it. Rotation invalidates sessions and prevents decryption of existing LDAP bind credentials. |
+| `APP_ENV` | `development` or `production` (Compose defaults to `production`; `just env` writes `development` for local HTTP). Use `production` only over HTTPS because session cookies require a secure connection. |
+| `DATABASE_URL` | PostgreSQL connection string (uses the non-superuser `inventorymgr_app` role in Compose and Quadlet). |
+| `JWT_SECRET` | Random signing and encryption secret (required in Compose; `just env` generates it). Rotation invalidates sessions and prevents decryption of existing LDAP bind credentials. |
+| `POSTGRES_PASSWORD` | Bootstrap PostgreSQL password (required in Compose; `just env` generates it). |
+| `BIND_ADDR` | Host bind address for Compose published ports (default `127.0.0.1`; set `0.0.0.0` only deliberately). |
+| `IMAGE_TAG` | Image tag for Compose (default `0.1.0`). Pin by `@sha256:...` digest for immutable registry deployments. |
 | `SESSION_COOKIE_NAME` and `CSRF_COOKIE_NAME` | Cookie names. Compose forwards the CSRF name to both services. For native or Quadlet deployment, set the same `CSRF_COOKIE_NAME` in backend and frontend runtime environments. The frontend renders it into page metadata at request time; rebuilding is unnecessary. |
 | `APP_CORS_ORIGINS` | Comma-separated allowed origins. |
-| `BACKUP_DIR` | Backup directory, mounted as `/var/lib/inventorymgr/backups` in the backend container. |
+| `BACKUP_DIR` | Backup directory, mounted as `/var/lib/inventorymgr/backups` in the backend container. Keep `./backups` mode `0700` because archives contain full database contents. |
 | `INVENTORYMGR_API_URL` | Backend URL used by the frontend at build time. |
 
 ## Authentication
@@ -123,7 +126,57 @@ Both `template` and `backup` tags exclude VMs from alert predicates, regardless 
 `./deploy.sh` deploys `main` through rootless Podman Compose.
 Backend and frontend build from service-local contexts.
 Healthchecks target `127.0.0.1`.
+Compose segments traffic across `frontend_net` (frontend + backend) and internal `backend_net` (backend + db), and does not publish PostgreSQL to the host by default. For host access to PostgreSQL, add a `docker-compose.override.yml` publishing `127.0.0.1:${POSTGRES_PORT:-5432}:5432`.
 Run `just verify` and `just audit` before deploying.
+
+### Migrating an existing database to the non-superuser role
+
+Fresh volumes automatically create `inventorymgr_app` (`NOSUPERUSER CREATEDB NOCREATEROLE`) as the database owner via `postgres/init/01-create-app-role.sh`. Existing volumes continue working with `DATABASE_URL` pointing at `inventorymgr`, or can be migrated idempotently as the superuser:
+
+`REASSIGN OWNED BY inventorymgr` does **not** work here: `inventorymgr` is the bootstrap superuser and Postgres refuses with "cannot reassign ownership of objects owned by role inventorymgr because they are required by the database system". Change ownership object by object instead. Run as the bootstrap superuser, inside one transaction, replacing `<APP_DB_PASSWORD>`:
+
+```sql
+BEGIN;
+DO $mig$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'inventorymgr_app') THEN
+    CREATE ROLE inventorymgr_app WITH LOGIN PASSWORD '<APP_DB_PASSWORD>' NOSUPERUSER CREATEDB NOCREATEROLE;
+  END IF;
+END $mig$;
+ALTER DATABASE inventorymgr OWNER TO inventorymgr_app;
+ALTER SCHEMA public OWNER TO inventorymgr_app;
+DO $mig$
+DECLARE r record;
+BEGIN
+  -- tables, views, sequences (identity/serial-owned sequences follow their table)
+  FOR r IN
+    SELECT format('ALTER %s %I.%I OWNER TO inventorymgr_app',
+             CASE c.relkind WHEN 'r' THEN 'TABLE' WHEN 'p' THEN 'TABLE' WHEN 'v' THEN 'VIEW'
+                            WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE' WHEN 'f' THEN 'FOREIGN TABLE' END,
+             n.nspname, c.relname) AS ddl
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','S','f')
+      AND pg_get_userbyid(c.relowner) = 'inventorymgr'
+      AND NOT (c.relkind = 'S' AND EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype IN ('a','i')))
+  LOOP EXECUTE r.ddl; END LOOP;
+  -- functions that are not part of an extension
+  FOR r IN
+    SELECT format('ALTER FUNCTION %s OWNER TO inventorymgr_app', p.oid::regprocedure) AS ddl
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND pg_get_userbyid(p.proowner) = 'inventorymgr'
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
+  LOOP EXECUTE r.ddl; END LOOP;
+  -- enum and domain types
+  FOR r IN
+    SELECT format('ALTER TYPE %I.%I OWNER TO inventorymgr_app', n.nspname, t.typname) AS ddl
+    FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE n.nspname = 'public' AND t.typtype IN ('e','d') AND pg_get_userbyid(t.typowner) = 'inventorymgr'
+  LOOP EXECUTE r.ddl; END LOOP;
+END $mig$;
+COMMIT;
+```
+
+Then set `POSTGRES_PASSWORD` (bootstrap superuser) and `APP_DB_PASSWORD` (the app role, defaults to `POSTGRES_PASSWORD` when unset) in `.env`, and rotate the superuser password with `ALTER ROLE inventorymgr PASSWORD '...'`. Verified on a database with 91 VM rows: afterwards the app role is `NOSUPERUSER`, owns the database and every table in `public`, and no data changes.
 
 The production backend is Rust-only.
 The Rust regression harness lives in `tools/parity/`; `just setup` builds it.

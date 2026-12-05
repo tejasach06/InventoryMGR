@@ -26,3 +26,5 @@ RUN apk add --no-cache \
     'libssl3>=3.5.9-r1'
 COPY --from=gosu /gosu /usr/local/bin/gosu
 ENV GOSU_VERSION=1.20
+COPY init/ /docker-entrypoint-initdb.d/
+RUN chmod 0755 /docker-entrypoint-initdb.d/01-create-app-role.sh

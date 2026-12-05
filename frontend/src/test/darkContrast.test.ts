@@ -89,4 +89,17 @@ describe('Dark mode contrast contract', () => {
       expect(ratio, `Contrast ratio for ${nameName} fg (${fgHex}) vs bg (${bgHex})`).toBeGreaterThanOrEqual(5.5);
     }
   });
+
+  // WCAG 1.4.11: form-control outlines need >= 3:1 against the surface they sit on.
+  it('verifies form-control border contrast >= 3:1 in dark and light themes', () => {
+    const darkBorder = getProp(neutralBlock, '--color-control-border');
+    expect(contrastRatio(darkBorder, surface)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(darkBorder, surfaceTertiary)).toBeGreaterThanOrEqual(3);
+
+    const themeBlock = cssContent.match(/@theme\s*\{[^}]*--color-control-border:[^}]*\}/);
+    if (!themeBlock) throw new Error('Light @theme block with --color-control-border not found');
+    const lightBorder = getProp(themeBlock[0], '--color-control-border');
+    expect(contrastRatio(lightBorder, getProp(themeBlock[0], '--color-surface'))).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(lightBorder, getProp(themeBlock[0], '--color-surface-secondary'))).toBeGreaterThanOrEqual(3);
+  });
 });

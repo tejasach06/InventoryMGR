@@ -22,13 +22,25 @@ import { formatMemory } from '../lib/units';
 import { cn } from '../lib/classNames';
 
 export type EditableField = 'status' | 'environment' | 'criticality' | 'owner';
-// Native button gives Enter/Space for free; its click bubbles to the td's onClick, which starts the edit.
-function CellTrigger({ editable, label, children }: { editable: boolean; label: string; children: React.ReactNode }) {
+// Editing starts only from this pencil; a native button gives Enter/Space for free. Hidden until the
+// cell is hovered or focused (or on touch), but always in the tab order.
+function CellTrigger({ editable, label, editKey, onEdit, children }: { editable: boolean; label: string; editKey: string; onEdit: (width: number) => void; children: React.ReactNode }) {
   if (!editable) return <>{children}</>;
   return (
-    <button type="button" aria-label={label} className="-m-1 rounded p-1 text-left focus-visible:outline-none">
+    <div className="flex items-center gap-1">
       {children}
-    </button>
+      <button
+        type="button"
+        aria-label={label}
+        data-edit-key={editKey}
+        onClick={(e) => { onEdit((e.currentTarget.closest('td') as HTMLTableCellElement).offsetWidth); }}
+        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--color-text-tertiary)] opacity-0 transition-opacity hover:text-[var(--color-text-primary)] focus-visible:opacity-100 group-hover/cell:opacity-100 group-focus-within/cell:opacity-100 pointer-coarse:opacity-100"
+      >
+        <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+          <path d="M11 2.5l2.5 2.5L5.5 13H3v-2.5L11 2.5z" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+    </div>
   );
 }
 
@@ -62,6 +74,7 @@ export function VmTable({
   onSort,
   canEdit = false,
   onUpdateCell,
+  density = 'comfortable',
 }: {
   vms: Vm[];
   columns: { key: string }[];
@@ -73,6 +86,7 @@ export function VmTable({
   onSort: (key: string) => void;
   canEdit?: boolean;
   onUpdateCell?: (vmId: string, field: EditableField, value: string) => Promise<void>;
+  density?: 'comfortable' | 'compact';
 }) {
   const [editingCell, setEditingCell] = useState<{ vmId: string; field: string } | null>(null);
   const [editValue, setEditValue] = useState('');
@@ -87,9 +101,17 @@ export function VmTable({
   };
 
   const cancelEdit = () => {
+    // The pencil unmounts while editing, so focus would fall to <body>. Hand it back once it remounts,
+    // found by vmId:field so VMs that share a name cannot collide.
+    const key = editingCell ? `${editingCell.vmId}:${editingCell.field}` : null;
     setEditingCell(null);
     setEditValue('');
     setEditWidth(null);
+    if (key) {
+      requestAnimationFrame(() => {
+        Array.from(document.querySelectorAll<HTMLElement>('button[data-edit-key]')).find((b) => b.dataset.editKey === key)?.focus();
+      });
+    }
   };
 
   const commitEdit = async () => {
@@ -110,15 +132,36 @@ export function VmTable({
     if (selectAllRef.current) selectAllRef.current.indeterminate = selectedIds.size > 0 && selectedIds.size < vms.length;
   }, [selectedIds, vms.length]);
 
+  // sticky + overflow-x:auto pins the header to the wrapper, not the viewport. So clip (no scroll
+  // container, header sticks to the viewport) while the table fits, and scroll only when it overflows.
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const check = () => setOverflows(el.scrollWidth > el.clientWidth + 1);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, [columns, vms.length]);
+
+  const compact = density === 'compact';
+  const cellPad = compact ? { paddingBlock: '0.25rem' } : undefined;
   const hasStatusColumn = columns.some((c) => c.key === 'status');
   const hasNameColumn = columns.some((c) => c.key === 'name');
 
   return (
-    <div className={cn(tableWrapClass, 'max-h-[calc(100vh-18rem)] overflow-y-auto')}>
-      <table className={tableClass} style={{ '--row-height': 'var(--row-height-comfortable)' } as React.CSSProperties}>
-        <thead className={tableHeadClass}>
+    // Wide state: the wrapper must scroll sideways, which makes it the sticky container. Cap its height to the
+    // viewport so the header sticks inside it and the horizontal scrollbar stays on screen, not 3000px down.
+    <div ref={wrapRef} className={tableWrapClass} style={overflows ? { overflow: 'auto', maxHeight: 'calc(100vh - 14rem)' } : { overflowX: 'clip' }}>
+      <table className={tableClass} style={{ '--row-height': compact ? '2.125rem' : 'var(--row-height-comfortable)' } as React.CSSProperties}>
+        <caption className="sr-only">Virtual machines</caption>
+        {/* --app-header-h is the sticky mobile header height (Layout.tsx), 0 on desktop where the sidebar has no top bar */}
+        <thead className={tableHeadClass} style={{ top: overflows ? 0 : 'var(--table-sticky-top, var(--app-header-h, 0px))' }}>
           <tr>
-            <th scope="col" className="px-4 py-3 w-10">
+            <th scope="col" className="px-4 py-3 w-10" style={cellPad}>
               <label className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center p-1 -m-1">
                 <input
                   ref={selectAllRef}
@@ -135,7 +178,7 @@ export function VmTable({
               const active = sortKey === col.key || (col.key === 'health_score' && sortKey === 'health') || (col.key === 'health' && sortKey === 'health_score');
               const ariaSort = sortable ? (active ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none') : undefined;
               return (
-                <th key={col.key} scope="col" className="px-4 py-3" aria-sort={ariaSort}>
+                <th key={col.key} scope="col" className="px-4 py-3" aria-sort={ariaSort} style={cellPad}>
                   {sortable ? (
                     <button
                       type="button"
@@ -160,9 +203,9 @@ export function VmTable({
             return (
               <tr
                 key={vm.id}
-                className={cn(tableRowClass, isSelected && 'bg-[var(--color-accent)]/10')}
+                className={cn(tableRowClass, 'h-[var(--row-height)]', isSelected && 'bg-[var(--color-accent)]/10')}
               >
-                <td className="py-3 pl-3 pr-4">
+                <td className="py-3 pl-3 pr-4" style={cellPad}>
                   <div className="inline-flex items-center gap-2">
                     <label className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center p-1 -m-1">
                       <input
@@ -188,16 +231,9 @@ export function VmTable({
                       className={cn(
                         tableCellClass,
                         col.key === 'name' && 'font-medium',
-                        isEditable && !isEditing && 'group/cell cursor-pointer hover:bg-[var(--color-accent)]/10 transition-colors focus-within:ring-2 focus-within:ring-inset focus-within:ring-[var(--color-accent)]'
+                        isEditable && !isEditing && 'group/cell'
                       )}
-                      title={isEditable && !isEditing ? 'Click or press Enter to edit' : undefined}
-                      style={isEditing ? { width: editWidth ?? undefined } : undefined}
-                      onClick={(e) => {
-                        if (isEditable && !isEditing) {
-                          const currentVal = String(vm[col.key as EditableField] ?? '');
-                          startEdit(vm.id, col.key as EditableField, currentVal, (e.currentTarget as HTMLTableCellElement).offsetWidth);
-                        }
-                      }}
+                      style={isEditing ? { ...cellPad, width: editWidth ?? undefined } : cellPad}
                     >
                       {isEditing ? (
                         <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
@@ -261,7 +297,12 @@ export function VmTable({
                           {isSaving ? <Spinner /> : null}
                         </div>
                       ) : (
-                        <CellTrigger editable={isEditable} label={`Edit ${COLUMN_LABELS[col.key as keyof typeof COLUMN_LABELS] || col.key} for ${vm.name}`}>
+                        <CellTrigger
+                          editable={isEditable}
+                          label={`Edit ${COLUMN_LABELS[col.key as keyof typeof COLUMN_LABELS] || col.key} for ${vm.name}`}
+                          editKey={`${vm.id}:${col.key}`}
+                          onEdit={(width) => startEdit(vm.id, col.key as EditableField, String(vm[col.key as EditableField] ?? ''), width)}
+                        >
                           {col.key === 'name' && (
                             <div className="inline-flex items-center gap-2">
                               <Link href={`/inventory/${vm.id}`} className={cn(monoClass, "font-medium text-[var(--color-text-primary)] transition-colors hover:text-[var(--color-accent-text)]")}>

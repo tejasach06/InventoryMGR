@@ -18,6 +18,8 @@ function fillRequiredCreateFields() {
   fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'test-vm' } });
   fireEvent.change(screen.getByLabelText(/^Cluster/), { target: { value: 'cluster-x' } });
   fireEvent.change(screen.getByLabelText(/^Status/), { target: { value: 'running' } });
+  fireEvent.change(screen.getByLabelText(/^Environment/), { target: { value: 'production' } });
+  fireEvent.change(screen.getByLabelText(/^CPU cores/), { target: { value: '2' } });
   fireEvent.change(screen.getByLabelText(/^Memory GB/), { target: { value: '4' } });
   fireEvent.change(screen.getByLabelText('Disk 1 size'), { target: { value: '50' } });
 }
@@ -161,23 +163,26 @@ describe('VmFormPage', () => {
     expect(screen.queryByLabelText('Backup Location')).not.toBeInTheDocument();
   });
 
-  it('clears backup_location value when backup_enabled is toggled off', async () => {
+  it('keeps the backup_location value when backup is toggled off and on, but does not submit it while off', async () => {
+    const createSpy = vi.spyOn(vmsApi, 'createVm').mockResolvedValue(makeVm({ id: 'vm-66' }));
     renderWithProviders(<VmFormPage mode="create" />);
     await screen.findByRole('heading', { name: 'New VM' });
 
-    // Toggle backup on and type a location
     fireEvent.click(screen.getByLabelText('Backup enabled'));
-    const locationInput = screen.getByLabelText('Backup Location');
-    fireEvent.change(locationInput, { target: { value: 'NAS-01 /backups' } });
-    expect(locationInput).toHaveValue('NAS-01 /backups');
+    fireEvent.change(screen.getByLabelText('Backup Location'), { target: { value: 'NAS-01 /backups' } });
 
-    // Toggle backup off — value should be cleared
     fireEvent.click(screen.getByLabelText('Backup enabled'));
     expect(screen.queryByLabelText('Backup Location')).not.toBeInTheDocument();
 
-    // Toggle back on — field should be empty
+    // Saving with backup off must not send the hidden location
+    fillRequiredCreateFields();
+    fireEvent.click(screen.getByRole('button', { name: 'Save VM' }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy.mock.calls[0][0].backup_location).toBeNull();
+
+    // Re-checking restores what was typed
     fireEvent.click(screen.getByLabelText('Backup enabled'));
-    expect(screen.getByLabelText('Backup Location')).toHaveValue('');
+    expect(screen.getByLabelText('Backup Location')).toHaveValue('NAS-01 /backups');
   });
 
   it('submits backup_location when backup is enabled with a location', async () => {
@@ -309,6 +314,10 @@ describe('VmFormPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save VM' }));
 
     expect(await screen.findByText(message)).toBeInTheDocument();
+    // Focus lands on the error summary; its link moves focus to the field.
+    const summary = screen.getByRole('alert', { name: /before saving/ });
+    await waitFor(() => expect(summary).toHaveFocus());
+    fireEvent.click(within(summary).getByRole('link', { name: /Virtual hosts/ }));
     expect(host).toHaveFocus();
     expect(host).toHaveAttribute('aria-invalid', 'true');
     expect(host).toHaveAccessibleDescription(message);
@@ -350,5 +359,115 @@ describe('VmFormPage', () => {
         virtual_hosts: ['app.example.com'],
       }),
     );
+  });
+});
+
+describe('VmFormPage validation, summary and unsaved changes', () => {
+  it('starts Environment empty and requires a choice', async () => {
+    const createSpy = vi.spyOn(vmsApi, 'createVm').mockResolvedValue(makeVm());
+    renderWithProviders(<VmFormPage mode="create" />);
+    await screen.findByRole('heading', { name: 'New VM' });
+
+    const env = screen.getByLabelText(/^Environment/);
+    expect(env).toHaveValue('');
+    expect(env).toHaveAttribute('aria-required', 'true');
+
+    fillRequiredCreateFields();
+    fireEvent.change(env, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save VM' }));
+    expect(await screen.findByText('Select an environment.')).toBeInTheDocument();
+    expect(createSpy).not.toHaveBeenCalled();
+  });
+
+  it('validates a field on blur and clears the error once it is fixed', async () => {
+    renderWithProviders(<VmFormPage mode="create" />);
+    await screen.findByRole('heading', { name: 'New VM' });
+
+    const memory = screen.getByLabelText(/^Memory GB/);
+    expect(memory).toHaveAttribute('aria-required', 'true');
+    fireEvent.change(memory, { target: { value: '0' } });
+    expect(screen.queryByText('Memory must be at least 1 GB.')).not.toBeInTheDocument();
+    fireEvent.blur(memory);
+    expect(await screen.findByText('Memory must be at least 1 GB.')).toBeInTheDocument();
+    expect(memory).toHaveAttribute('aria-invalid', 'true');
+    expect(memory.getAttribute('aria-describedby')).toBe('memory_mb-error');
+
+    fireEvent.change(memory, { target: { value: '2' } });
+    fireEvent.blur(memory);
+    await waitFor(() => expect(screen.queryByText('Memory must be at least 1 GB.')).not.toBeInTheDocument());
+  });
+
+  it('shows a focused error summary with links to the invalid fields on a failed submit', async () => {
+    vi.spyOn(vmsApi, 'createVm').mockResolvedValue(makeVm());
+    renderWithProviders(<VmFormPage mode="create" />);
+    await screen.findByRole('heading', { name: 'New VM' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save VM' }));
+    const summary = await screen.findByRole('alert', { name: /Fix \d+ problems? before saving/ });
+    await waitFor(() => expect(summary).toHaveFocus());
+    const link = within(summary).getByRole('link', { name: /Name is required/ });
+    fireEvent.click(link);
+    expect(screen.getByLabelText(/^Name/)).toHaveFocus();
+  });
+
+  it('blocks save on a disk without a size and keeps the row', async () => {
+    const createSpy = vi.spyOn(vmsApi, 'createVm').mockResolvedValue(makeVm());
+    renderWithProviders(<VmFormPage mode="create" />);
+    await screen.findByRole('heading', { name: 'New VM' });
+
+    fillRequiredCreateFields();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add another disk' }));
+    fireEvent.change(screen.getByLabelText('Disk 2 name'), { target: { value: 'data' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save VM' }));
+
+    expect((await screen.findAllByText('Disk 2 needs a size')).length).toBeGreaterThan(0);
+    expect(screen.getByLabelText('Disk 2 size')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Disk 2 name')).toHaveValue('data');
+    expect(createSpy).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('Disk 2 size'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save VM' }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy.mock.calls[0][0].disks).toHaveLength(2);
+  });
+
+  it('edits and submits technical_owner', async () => {
+    const vm = makeVm({ id: 'vm-1', technical_owner: 'sam' });
+    vi.spyOn(vmsApi, 'getVm').mockResolvedValue(vm);
+    const updateSpy = vi.spyOn(vmsApi, 'updateVm').mockResolvedValue(vm);
+    renderWithProviders(<VmFormPage mode="edit" />);
+    await screen.findByRole('heading', { name: `Edit ${vm.name}` });
+
+    const tech = screen.getByLabelText('Technical Owner');
+    expect(tech).toHaveValue('sam');
+    fireEvent.change(tech, { target: { value: 'robin' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save VM' }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    expect(updateSpy.mock.calls[0][1].technical_owner).toBe('robin');
+  });
+
+  it('shows Unsaved changes when dirty and confirms discard through the dialog on Cancel', async () => {
+    renderWithProviders(<VmFormPage mode="create" />);
+    await screen.findByRole('heading', { name: 'New VM' });
+
+    expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'x' } });
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Cancel' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Discard unsaved changes?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Discard changes' }));
+    expect(pushMock).toHaveBeenCalledWith('/inventory/vm-1');
+  });
+
+  it('uses the shared labels', async () => {
+    renderWithProviders(<VmFormPage mode="create" />);
+    await screen.findByRole('heading', { name: 'New VM' });
+    expect(screen.getByLabelText('VM ID')).toBeInTheDocument();
+    expect(screen.getByLabelText(/^CPU cores/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Last Patch Date')).toHaveAttribute('placeholder', 'yyyy-mm-dd');
   });
 });

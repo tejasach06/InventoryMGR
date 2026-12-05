@@ -1,0 +1,6 @@
+[Unit]
+Description=InventoryMGR internal database Podman network
+
+[Network]
+NetworkName=inventorymgr-db
+Internal=true

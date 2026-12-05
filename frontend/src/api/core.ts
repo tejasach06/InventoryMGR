@@ -32,10 +32,18 @@ export async function parseResponse(response: Response): Promise<unknown> {
   try { return JSON.parse(text); } catch { return text; }
 }
 
+function csrfToken(): string | null {
+  const cookieName = document.querySelector<HTMLMetaElement>('meta[name="inventorymgr-csrf-cookie"]')?.content ?? 'inventorymgr_csrf';
+  return readCookie(cookieName);
+}
+
 let refreshInFlight: Promise<boolean> | null = null;
 
 function refreshSession(): Promise<boolean> {
-  refreshInFlight ??= fetch(`${API_PREFIX}/auth/refresh`, { method: 'POST', credentials: 'include' })
+  const headers = new Headers();
+  const token = csrfToken();
+  if (token) headers.set('X-CSRF-Token', token);
+  refreshInFlight ??= fetch(`${API_PREFIX}/auth/refresh`, { method: 'POST', headers, credentials: 'include' })
     .then((res) => res.ok)
     .catch(() => false)
     .finally(() => { refreshInFlight = null; });
@@ -58,8 +66,7 @@ export async function apiRequest<T>(
   }
 
   if (isStateChanging(method)) {
-    const cookieName = document.querySelector<HTMLMetaElement>('meta[name="inventorymgr-csrf-cookie"]')?.content ?? 'inventorymgr_csrf';
-    const token = readCookie(cookieName);
+    const token = csrfToken();
     if (token) headers.set('X-CSRF-Token', token);
   }
 
