@@ -5,6 +5,12 @@ frontend/.next
 frontend/.next/**
 frontend/.env
 frontend/.env.*
+.env
+.env.*
+!.env.example
+backups/
+*.pem
+*.key
 **/__pycache__
 **/*.pyc
 **/*.pyo

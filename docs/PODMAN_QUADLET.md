@@ -7,7 +7,8 @@ systemd-managed Podman containers (rootless). Unit files live in `quadlet/`.
 
 | File | Purpose |
 |---|---|
-| `inventorymgr.network` | Shared Podman network for the three services. |
+| `inventorymgr.network` | Podman network for frontend and backend. |
+| `inventorymgr-db.network` | Internal Podman network for backend and database (`Internal=true`). |
 | `inventorymgr-pgdata.volume` | Named volume for Postgres data. |
 | `inventorymgr-db.container` | `localhost/inventorymgr-postgres:latest` (official `postgres:17-alpine` with rebuilt `gosu`; see `postgres/Dockerfile`). |
 | `inventorymgr-backend.container` | Rust backend; depends on `inventorymgr-db.service`. |
@@ -46,7 +47,7 @@ automatically on `daemon-reload`.
 - `Requires=` and `After=` order service startup; they do not wait for container
   health. Wait for database readiness, then backend readiness, before starting
   the next consumer. Restart policies can conceal a cold-start failure.
-- The backup mount uses `%h/inventorymgr-backups`. The backend runs as container
+- The backup mount uses `%h/inventorymgr-backups` (keep mode `0700` because backup archives contain full database contents). The backend runs as container
   UID/GID 1000. For a new rootless mount, set ownership in the Podman user
   namespace (`podman unshare chown 1000:1000 <new-directory>`); do not change an
   existing backup directory or make it world-writable.

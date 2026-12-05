@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import { vms as vmsApi } from '../api/vms';
 import { clusters as clustersApi } from '../api/clusters';
 import { dashboard as dashboardApi } from '../api/dashboard';
+import { backups as backupsApi } from '../api/backups';
 import { imports as importsApi } from '../api/imports';
 import { settings as settingsApi } from '../api/settings';
 import { auth as authApi } from '../api/auth';
@@ -112,6 +113,28 @@ describe('apiRequest', () => {
       meta.remove();
       document.cookie = 'inventorymgr+csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
     }
+  });
+
+  it('sends the CSRF header on the session refresh POST that follows a 401', async () => {
+    document.cookie = 'inventorymgr_csrf=tok-refresh';
+    fetchMock
+      .mockResolvedValueOnce(fakeResponse({ status: 401 }))
+      .mockResolvedValueOnce(fakeResponse({ status: 200 }))
+      .mockResolvedValueOnce(fakeResponse({ status: 200, body: '{}' }));
+
+    await apiRequest('/vms');
+
+    const refresh = fetchMock.mock.calls.find(([url]) => url === '/api/auth/refresh');
+    expect(refresh).toBeDefined();
+    const init = refresh![1] as RequestInit;
+    expect(init.method).toBe('POST');
+    expect(init.credentials).toBe('include');
+    expect(headerValue(init, 'X-CSRF-Token')).toBe('tok-refresh');
+  });
+
+  it('url-encodes a report or backup name containing / ? and #', () => {
+    expect(dashboardApi.reportUrl('a/b?c#d')).toBe('/api/reports/a%2Fb%3Fc%23d?format=csv');
+    expect(backupsApi.downloadUrl('a/b?c#d')).toBe('/api/backups/a%2Fb%3Fc%23d/download');
   });
 
   it('omits the CSRF header when no cookie is present', async () => {

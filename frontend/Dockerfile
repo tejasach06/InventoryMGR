@@ -27,10 +27,14 @@ RUN apk upgrade --no-cache \
     && rm -rf /usr/local/lib/node_modules /opt/yarn-* \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
-COPY --from=builder --chown=1000:1000 /app/public ./public
-COPY --from=builder --chown=1000:1000 /app/.next/standalone ./
-COPY --from=builder --chown=1000:1000 /app/.next/static ./.next/static
-COPY --chown=1000:1000 healthcheck.cjs ./healthcheck.cjs
+COPY --from=builder --chown=0:0 /app/public ./public
+COPY --from=builder --chown=0:0 /app/.next/standalone ./
+COPY --from=builder --chown=0:0 /app/.next/static ./.next/static
+COPY --chown=0:0 healthcheck.cjs ./healthcheck.cjs
+RUN chmod -R a-w /app \
+    && mkdir -p /app/.next/cache \
+    && chown 1000:1000 /app/.next/cache \
+    && chmod 0755 /app/.next/cache
 USER 1000:1000
 
 EXPOSE 3000

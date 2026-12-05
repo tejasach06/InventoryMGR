@@ -1,6 +1,6 @@
 'use client';
 
-import { canEditInventory } from '../lib/permissions';
+import { canDeleteInfrastructure, canEditInventory } from '../lib/permissions';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, useRouter } from 'next/navigation';
@@ -300,6 +300,7 @@ export function StorageDetailPage() {
   const qc = useQueryClient();
   const user = useCurrentUser();
   const canEdit = canEditInventory(user.role);
+  const canDelete = canDeleteInfrastructure(user.role);
 
   const arrayQ = useQuery({ queryKey: ['array', id], queryFn: () => storageApi.getArray(id) });
   const optionsQ = useQuery({ queryKey: ['dropdown-options'], queryFn: () => settingsApi.getDropdownOptions() });
@@ -332,7 +333,7 @@ export function StorageDetailPage() {
         <PageHeader title={array.name} context="Storage array" description={`${array.vendor} capacity, volumes, LUNs, and shares.`} actions={
           <>
             <button className={secondaryButtonClass} onClick={() => router.push('/storage')}>← Back</button>
-            {canEdit && (
+            {canDelete && (
               <button className={dangerButtonClass}
                 onClick={() => setConfirmDelete(true)}
                 disabled={deleteMut.isPending}>

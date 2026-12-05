@@ -42,6 +42,16 @@ async fn database_access(State(state): State<AppState>, request: Request, next: 
     next.run(request).await
 }
 
+/// Authenticated API data must not be stored by browsers or shared caches; /api/health stays cacheable-as-is.
+async fn no_store(request: Request, next: Next) -> Response {
+    let path = request.uri().path().to_owned();
+    let mut response = next.run(request).await;
+    if path.starts_with("/api/") && path != "/api/health" {
+        response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    response
+}
+
 async fn security_headers(ConnectInfo(addr): ConnectInfo<SocketAddr>, mut request: Request, next: Next) -> Response {
     request.headers_mut().insert(
         header::HeaderName::from_static("x-inventory-peer"),
@@ -102,7 +112,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new().route("/api/health", get(health)).nest("/api", routes)
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024)).layer(CompressionLayer::new())
         .layer(middleware::from_fn_with_state(state.clone(), database_access))
-        .layer(cors).layer(middleware::from_fn(security_headers))
+        .layer(cors).layer(middleware::from_fn(security_headers)).layer(middleware::from_fn(no_store))
         .layer(TraceLayer::new_for_http()).with_state(state);
     let listener = tokio::net::TcpListener::bind((settings.host.as_str(), settings.port)).await?;
     tracing::info!("InventoryMGR listening on {}", listener.local_addr()?);
@@ -129,4 +139,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(scheduler) = scheduler { scheduler.abort(); }
     result?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn api_responses_are_no_store_except_health() {
+        let app = Router::new().route("/api/health", get(health)).route("/api/vms", get(health))
+            .route("/other", get(health)).layer(middleware::from_fn(no_store));
+        for (path, expected) in [("/api/vms", Some("no-store")), ("/api/health", None), ("/other", None)] {
+            let response = app.clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(response.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()), expected, "{path}");
+        }
+    }
 }

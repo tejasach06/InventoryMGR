@@ -1,6 +1,6 @@
 'use client';
 
-import { canEditInventory } from '../lib/permissions';
+import { canDeleteInfrastructure, canEditInventory } from '../lib/permissions';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, useRouter } from 'next/navigation';
@@ -207,6 +207,7 @@ export function ClusterDetailPage() {
   const qc = useQueryClient();
   const user = useCurrentUser();
   const canEdit = canEditInventory(user.role);
+  const canDelete = canDeleteInfrastructure(user.role);
 
   const clusterQ = useQuery({ queryKey: ['cluster', id], queryFn: () => clustersApi.getCluster(id) });
   const cluster = clusterQ.data;
@@ -237,7 +238,7 @@ export function ClusterDetailPage() {
         <PageHeader title={cluster.name} context="Physical cluster" description="Documented node placement and hardware capacity." actions={
           <>
             <button className={secondaryButtonClass} onClick={() => router.push('/clusters')}>← Back</button>
-            {canEdit && (
+            {canDelete && (
               <button className={dangerButtonClass}
                 onClick={() => setConfirmDelete(true)}
                 disabled={deleteMut.isPending}>

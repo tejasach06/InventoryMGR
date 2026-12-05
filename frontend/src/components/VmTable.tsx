@@ -24,8 +24,7 @@ import { cn } from '../lib/classNames';
 export type EditableField = 'status' | 'environment' | 'criticality' | 'owner';
 // Editing starts only from this pencil; a native button gives Enter/Space for free. Hidden until the
 // cell is hovered or focused (or on touch), but always in the tab order.
-let lastTriggerLabel: string | null = null;
-function CellTrigger({ editable, label, onEdit, children }: { editable: boolean; label: string; onEdit: (width: number) => void; children: React.ReactNode }) {
+function CellTrigger({ editable, label, editKey, onEdit, children }: { editable: boolean; label: string; editKey: string; onEdit: (width: number) => void; children: React.ReactNode }) {
   if (!editable) return <>{children}</>;
   return (
     <div className="flex items-center gap-1">
@@ -33,7 +32,8 @@ function CellTrigger({ editable, label, onEdit, children }: { editable: boolean;
       <button
         type="button"
         aria-label={label}
-        onClick={(e) => { lastTriggerLabel = label; onEdit((e.currentTarget.closest('td') as HTMLTableCellElement).offsetWidth); }}
+        data-edit-key={editKey}
+        onClick={(e) => { onEdit((e.currentTarget.closest('td') as HTMLTableCellElement).offsetWidth); }}
         className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--color-text-tertiary)] opacity-0 transition-opacity hover:text-[var(--color-text-primary)] focus-visible:opacity-100 group-hover/cell:opacity-100 group-focus-within/cell:opacity-100 pointer-coarse:opacity-100"
       >
         <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -101,14 +101,17 @@ export function VmTable({
   };
 
   const cancelEdit = () => {
+    // The pencil unmounts while editing, so focus would fall to <body>. Hand it back once it remounts,
+    // found by vmId:field so VMs that share a name cannot collide.
+    const key = editingCell ? `${editingCell.vmId}:${editingCell.field}` : null;
     setEditingCell(null);
     setEditValue('');
     setEditWidth(null);
-    // The pencil unmounts while editing, so focus would fall to <body>. Hand it back once it remounts.
-    const label = lastTriggerLabel;
-    requestAnimationFrame(() => {
-      Array.from(document.querySelectorAll('button')).find((b) => b.getAttribute('aria-label') === label)?.focus();
-    });
+    if (key) {
+      requestAnimationFrame(() => {
+        Array.from(document.querySelectorAll<HTMLElement>('button[data-edit-key]')).find((b) => b.dataset.editKey === key)?.focus();
+      });
+    }
   };
 
   const commitEdit = async () => {
@@ -297,6 +300,7 @@ export function VmTable({
                         <CellTrigger
                           editable={isEditable}
                           label={`Edit ${COLUMN_LABELS[col.key as keyof typeof COLUMN_LABELS] || col.key} for ${vm.name}`}
+                          editKey={`${vm.id}:${col.key}`}
                           onEdit={(width) => startEdit(vm.id, col.key as EditableField, String(vm[col.key as EditableField] ?? ''), width)}
                         >
                           {col.key === 'name' && (

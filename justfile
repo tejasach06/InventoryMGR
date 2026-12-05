@@ -28,12 +28,19 @@ db-up:
 env:
 	#!/usr/bin/env bash
 	set -euo pipefail
+	mkdir -p backups
+	chmod 700 backups
 	if [ -f .env ]; then
 	    echo ".env exists, leaving it alone"
 	else
 	    umask 077
-	    sed "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -hex 32)|" .env.example > .env
-	    echo "wrote .env with a generated JWT_SECRET"
+	    jwt_secret="$(openssl rand -hex 32)"
+	    postgres_password="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+	    sed \
+	        -e "s|^JWT_SECRET=.*|JWT_SECRET=${jwt_secret}|" \
+	        -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${postgres_password}|" \
+	        .env.example > .env
+	    echo "wrote .env with generated JWT_SECRET and POSTGRES_PASSWORD"
 	fi
 
 build-prod:
@@ -62,7 +69,7 @@ quadlet-secrets:
 	elif [ "$pg_exists" -eq 0 ] && [ "$dburl_exists" -eq 0 ]; then
 		postgres_password="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 		printf '%s' "$postgres_password" | podman secret create inventorymgr-postgres-password - >/dev/null
-		printf 'postgresql://inventorymgr:%s@inventorymgr-db:5432/inventorymgr' "$postgres_password" | podman secret create inventorymgr-database-url - >/dev/null
+		printf 'postgresql://inventorymgr_app:%s@inventorymgr-db:5432/inventorymgr' "$postgres_password" | podman secret create inventorymgr-database-url - >/dev/null
 		echo "created inventorymgr-postgres-password and inventorymgr-database-url"
 	else
 		echo "error: inventorymgr-postgres-password and inventorymgr-database-url must be created together" >&2
@@ -71,8 +78,9 @@ quadlet-secrets:
 	fi
 
 up: env
+	mkdir -p backups && chmod 700 backups
 	podman compose up -d --build
-	@echo "frontend: http://127.0.0.1:${FRONTEND_PORT:-3000}  api: http://127.0.0.1:${BACKEND_PORT:-8000}/api/health"
+	@echo "frontend: http://${BIND_ADDR:-127.0.0.1}:${FRONTEND_PORT:-3000}  api: http://${BIND_ADDR:-127.0.0.1}:${BACKEND_PORT:-8000}/api/health"
 
 down:
 	podman compose down

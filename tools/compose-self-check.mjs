@@ -10,7 +10,7 @@ const converted = spawnSync(process.execPath, [
 ], { encoding: "utf8" });
 assert.equal(converted.status, 0, converted.stderr);
 const original = JSON.parse(converted.stdout);
-assert.equal(original.services.db.environment.POSTGRES_PASSWORD, "${POSTGRES_PASSWORD:-password}");
+assert.equal(original.services.db.environment.POSTGRES_PASSWORD, "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}");
 const worker = readFileSync(new URL("tools/verify-deployment.sh", root), "utf8");
 // Exercise the worker's real filter without sourcing its deployment entry point.
 const filter = worker.match(/jq --arg run[\s\S]*?--argjson ports[^\n]* '\r?\n([\s\S]*?)\r?\n    ' "\$WORK\/docker-compose\.json"/);
@@ -52,7 +52,7 @@ for (const stale of [false, true]) {
   backend.image = backendTag;
   backend.userns_mode = "keep-id:uid=1000,gid=1000";
   backend.environment = {
-    APP_ENV: "development", DATABASE_URL: `postgresql://inventorymgr:${password}@db:5432/inventorymgr`,
+    APP_ENV: "development", DATABASE_URL: `postgresql://inventorymgr_app:${password}@db:5432/inventorymgr`,
     JWT_SECRET: jwt, BACKUP_DIR: "/var/lib/inventorymgr/backups",
     SESSION_COOKIE_NAME: `imgr_${run}`, CSRF_COOKIE_NAME: `csrf_${run}`,
   };
@@ -60,7 +60,7 @@ for (const stale of [false, true]) {
   frontend.image = frontendTag;
   frontend.environment = { INVENTORYMGR_API_URL: "http://backend:8000", CSRF_COOKIE_NAME: `csrf_${run}` };
   expected.volumes.pgdata = { labels };
-  expected.networks = { default: { labels } };
+  expected.networks = { frontend_net: { labels }, backend_net: { internal: true, labels } };
 
   const transformed = spawnSync("jq", [
     "--arg", "run", run, "--arg", "password", password, "--arg", "jwt", jwt,

@@ -18,7 +18,7 @@ pub async fn initialize_backups(state: &AppState) -> Result<PgConnection, ApiErr
     let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
         .bind(INSTANCE_LOCK_KEY).fetch_one(&mut owner).await.map_err(db_error)?;
     if !acquired {
-        return Err(ApiError::internal("Another InventoryMGR instance owns this database; stop it before starting a replacement"));
+        return Err(ApiError::internal_public("Another InventoryMGR instance owns this database; stop it before starting a replacement"));
     }
     let live_oid: i64 = sqlx::query_scalar("SELECT oid::bigint FROM pg_database WHERE datname=current_database()")
         .fetch_one(&mut owner).await.map_err(db_error)?;
@@ -62,16 +62,28 @@ fn valid_filename(name: &str) -> bool {
     bytes.len()==16 && bytes.get(8)==Some(&b'T') && bytes.get(15)==Some(&b'Z')
         && bytes[..8].iter().chain(bytes[9..15].iter()).all(u8::is_ascii_digit)
 }
+/// Creates (or truncates) a file readable by the service user only; pg_dump then writes into it.
+async fn private_file(path: &FsPath) -> std::io::Result<()> {
+    let mut options=tokio::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    options.open(path).await.map(drop)
+}
 async fn directory(state: &AppState) -> Result<PathBuf,ApiError> {
     let path=PathBuf::from(&state.settings.backup_dir);
-    tokio::fs::create_dir_all(&path).await.map_err(|e|ApiError::internal(format!("Backup directory {} is not writable: {e}",path.display())))?;
+    let mut builder=tokio::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(&path).await.map_err(|e|ApiError::internal(format!("Backup directory {} is not writable: {e}",path.display())))?;
     tokio::fs::canonicalize(path).await.map_err(|e|ApiError::internal(e.to_string()))
 }
 async fn writable_directory(state: &AppState) -> Result<PathBuf,ApiError> {
     let directory=directory(state).await?;
     let probe=TempFile(directory.join(format!(".write-check-{}",Uuid::new_v4())));
     let file=tokio::fs::OpenOptions::new().write(true).create_new(true).open(&probe.0).await
-        .map_err(|e|ApiError::internal(format!("Backup directory {} is not writable. Fix ownership on the host mount or set BACKUP_DIR to a writable path: {e}",directory.display())))?;
+        .map_err(|e|ApiError::internal_public(format!("Backup directory {} is not writable. Fix ownership on the host mount or set BACKUP_DIR to a writable path: {e}",directory.display())))?;
     drop(file);
     drop(probe);
     Ok(directory)
@@ -112,11 +124,44 @@ async fn prune(state: &AppState) -> Result<(),ApiError> {
 }
 fn executable(state: &AppState,command: &str) -> PathBuf { if state.settings.pg_bin_dir.is_empty() { command.into() } else { FsPath::new(&state.settings.pg_bin_dir).join(command) } }
 fn stderr_tail(bytes: &[u8]) -> String { String::from_utf8_lossy(bytes).chars().rev().take(2000).collect::<String>().chars().rev().collect() }
+/// Splits a libpq URL into a password-free URL (safe for argv) and the password, which belongs in PGPASSWORD only.
+fn split_password(database_url: &str) -> Result<(String, Option<String>), ApiError> {
+    let mut url = reqwest::Url::parse(database_url).map_err(|e| ApiError::internal(e.to_string()))?;
+    let mut password = url.password().map(percent_decode);
+    url.set_password(None).map_err(|_| ApiError::internal("database URL cannot carry a password"))?;
+    let (kept, from_query): (Vec<_>, Vec<_>) = url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).partition(|(k, _)| k != "password");
+    if let Some((_, value)) = from_query.into_iter().next() { password = Some(value); }
+    if url.query().is_some() {
+        url.set_query(None);
+        if !kept.is_empty() { url.query_pairs_mut().extend_pairs(&kept); }
+    }
+    Ok((url.into(), password))
+}
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(byte)) => { out.push(byte); i += 3; },
+            (byte, _) => { out.push(byte); i += 1; },
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+/// Builds a pg client command whose connection URL is password-free; the password travels in the child environment only.
+fn pg_command(state: &AppState, tool: &str, database_url: &str) -> Result<(Command, String), ApiError> {
+    let (url, password) = split_password(database_url)?;
+    let mut command = Command::new(executable(state, tool));
+    if let Some(password) = password { command.env("PGPASSWORD", password); }
+    Ok((command, url))
+}
 async fn run(command: &mut Command,seconds: u64,name: &str) -> Result<std::process::Output,ApiError> {
     command.kill_on_drop(true);
     tokio::time::timeout(Duration::from_secs(seconds),command.output()).await
-        .map_err(|_|ApiError::internal(format!("{name} timed out after {seconds} seconds")))?
-        .map_err(|e|ApiError::internal(if e.kind()==std::io::ErrorKind::NotFound { format!("{name} not found on system PATH") } else { e.to_string() }))
+        .map_err(|_|ApiError::internal_public(format!("{name} timed out after {seconds} seconds")))?
+        .map_err(|e|ApiError::internal_public(if e.kind()==std::io::ErrorKind::NotFound { format!("{name} not found on system PATH") } else { e.to_string() }))
 }
 async fn job(state: &AppState,id: Uuid) -> Result<Value,ApiError> {
     sqlx::query_scalar("SELECT to_jsonb(j) FROM backup_jobs j WHERE id=$1").bind(id).fetch_one(&state.pool).await.map_err(db_error)
@@ -132,7 +177,9 @@ async fn dump(state: &AppState,kind: &str,user: Option<Uuid>) -> Result<Value,Ap
     let partial = TempFile(path.with_extension("dump.partial"));
     sqlx::query("INSERT INTO backup_jobs(id,kind,status,filename,user_id,started_at) VALUES($1,$2,'running',$3,$4,$5)")
         .bind(id).bind(kind).bind(name).bind(user).bind(now).execute(&state.pool).await.map_err(db_error)?;
-    let outcome=run(Command::new(executable(state,"pg_dump")).arg("--format=custom").arg("--no-owner").arg("--no-privileges").arg(format!("--file={}",partial.0.display())).arg(&state.settings.database_url),3600,"pg_dump").await;
+    private_file(&partial.0).await.map_err(|e|ApiError::internal(e.to_string()))?;
+    let (mut command,url)=pg_command(state,"pg_dump",&state.settings.database_url)?;
+    let outcome=run(command.arg("--format=custom").arg("--no-owner").arg("--no-privileges").arg(format!("--file={}",partial.0.display())).arg(url),3600,"pg_dump").await;
     let error=match outcome { Ok(output) if output.status.success()=>None, Ok(output)=>Some({let msg=stderr_tail(&output.stderr); if msg.is_empty(){format!("pg_dump exited with code {}",output.status)}else{msg}}), Err(e)=>Some(e.message) };
     if let Some(message)=error {
         let _=tokio::fs::remove_file(&path).await;
@@ -222,9 +269,10 @@ async fn stage_archive(state: &AppState, archive: &FsPath) -> Result<TempFile, A
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {} TEMPLATE template0", stage.name)))
         .execute(stage.owner.as_mut().unwrap()).await.map_err(db_error)?;
     url.set_path(&stage.name);
-    let validation = run(Command::new(executable(state,"pg_restore"))
+    let (mut command, safe_url) = pg_command(state, "pg_restore", url.as_str())?;
+    let validation = run(command
         .arg("--single-transaction").arg("--exit-on-error").arg("--no-owner").arg("--no-privileges")
-        .arg(format!("--dbname={url}")).arg(archive),3600,"pg_restore staging").await?;
+        .arg(format!("--dbname={safe_url}")).arg(archive),3600,"pg_restore staging").await?;
     if !validation.status.success() {
         return Err(ApiError::bad_request(format!("Invalid backup archive: {}",stderr_tail(&validation.stderr))));
     }
@@ -240,9 +288,11 @@ async fn stage_archive(state: &AppState, archive: &FsPath) -> Result<TempFile, A
     pool.close().await;
     migration.map_err(|e|ApiError::bad_request(format!("Incompatible backup schema: {e}")))?;
     let prepared = TempFile(std::env::temp_dir().join(format!("tmp{}.dump",Uuid::new_v4())));
-    let output = run(Command::new(executable(state,"pg_dump"))
+    private_file(&prepared.0).await.map_err(|e|ApiError::internal(e.to_string()))?;
+    let (mut command, safe_url) = pg_command(state, "pg_dump", url.as_str())?;
+    let output = run(command
         .arg("--format=custom").arg("--no-owner").arg("--no-privileges")
-        .arg(format!("--file={}",prepared.0.display())).arg(url.as_str()),3600,"pg_dump staging").await?;
+        .arg(format!("--file={}",prepared.0.display())).arg(safe_url),3600,"pg_dump staging").await?;
     if !output.status.success() {
         return Err(ApiError::internal(format!("Cannot prepare staged backup: {}",stderr_tail(&output.stderr))));
     }
@@ -279,7 +329,11 @@ pub async fn restore(State(state): State<AppState>, request: Request) -> Result<
     let mut multipart = Multipart::from_request(Request::from_parts(parts, body), &state).await
         .map_err(|error|ApiError::new(error.status(), error.body_text()))?;
     let path=TempFile(std::env::temp_dir().join(format!("tmp{}.dump",Uuid::new_v4())));
-    let mut file=tokio::fs::OpenOptions::new().write(true).create_new(true).open(&path.0).await.map_err(|e|ApiError::internal(e.to_string()))?;
+    let mut upload_options=tokio::fs::OpenOptions::new();
+    upload_options.write(true).create_new(true);
+    #[cfg(unix)]
+    upload_options.mode(0o600);
+    let mut file=upload_options.open(&path.0).await.map_err(|e|ApiError::internal(e.to_string()))?;
     let mut confirm=None;
     let mut size=0u64;
     let mut has_file=false;
@@ -329,7 +383,8 @@ pub async fn restore(State(state): State<AppState>, request: Request) -> Result<
     guard.sync_all().await.map_err(|e|ApiError::internal(e.to_string()))?;
     drop(guard);
     block_restore_auth(true);
-    let outcome=run(Command::new(executable(&state,"pg_restore")).arg("--single-transaction").arg("--exit-on-error").arg("--clean").arg("--if-exists").arg("--no-owner").arg("--no-privileges").arg(format!("--dbname={}",state.settings.database_url)).arg(&prepared.0),3600,"pg_restore").await;
+    let (mut command,safe_url)=pg_command(&state,"pg_restore",&state.settings.database_url)?;
+    let outcome=run(command.arg("--single-transaction").arg("--exit-on-error").arg("--clean").arg("--if-exists").arg("--no-owner").arg("--no-privileges").arg(format!("--dbname={safe_url}")).arg(&prepared.0),3600,"pg_restore").await;
     let error=match outcome {
         Ok(output) if output.status.success()=>None,
         Ok(output)=>Some(format!("pg_restore failed ({}): {}",output.status,stderr_tail(&output.stderr))),
@@ -398,6 +453,18 @@ mod tests {
         ] {
             assert!(!staging_name_matches(&name, 43));
         }
+    }
+    #[test] fn database_password_is_split_from_the_url() {
+        let (url,password)=split_password("postgresql://inv:p%40ss%2Fw0rd@db:5432/inventorymgr?sslmode=require").unwrap();
+        assert_eq!(url,"postgresql://inv@db:5432/inventorymgr?sslmode=require");
+        assert_eq!(password.as_deref(),Some("p@ss/w0rd"));
+        let (url,password)=split_password("postgresql://inv@db/inventorymgr?password=secret&sslmode=require").unwrap();
+        assert_eq!(url,"postgresql://inv@db/inventorymgr?sslmode=require");
+        assert_eq!(password.as_deref(),Some("secret"));
+        let (url,password)=split_password("postgresql://inventorymgr@127.0.0.1:54329/inventorymgr").unwrap();
+        assert_eq!(url,"postgresql://inventorymgr@127.0.0.1:54329/inventorymgr");
+        assert!(password.is_none());
+        assert!(!split_password("postgresql://u:topsecret@h/d").unwrap().0.contains("topsecret"));
     }
     #[test] fn filenames_are_strict() {
         assert!(valid_filename("inventorymgr-20261009T120000Z-pre_restore.dump"));
