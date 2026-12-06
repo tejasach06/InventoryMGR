@@ -4,8 +4,8 @@ import { ChangeEvent, createContext, ReactElement, ReactNode, useCallback, useCo
 import { usePathname } from 'next/navigation';
 import { cn } from '../lib/classNames';
 
-export type ThemePreference = 'system' | 'light' | 'dark';
-export type ResolvedTheme = 'light' | 'dark';
+type ThemePreference = 'system' | 'light' | 'dark';
+type ResolvedTheme = 'light' | 'dark';
 export const THEME_STORAGE_KEY = 'inventorymgr-theme';
 
 interface ThemeContextValue {

@@ -1,30 +1,7 @@
-import { expect, Page, test } from '@playwright/test';
-
-const ADMIN_EMAIL = process.env.INVENTORYMGR_INITIAL_ADMIN_EMAIL ?? 'admin@example.local';
-const ADMIN_PASSWORD = process.env.INVENTORYMGR_INITIAL_ADMIN_PASSWORD ?? 'change-me-before-use';
+import { Page, test } from '@playwright/test';
+import { loginAsAdmin } from './auth';
 
 test.use({ screenshot: 'only-on-failure' });
-
-async function ensureAdminSession(page: Page) {
-  await page.goto('/login');
-  const setup = page.getByRole('button', { name: 'Create admin account' });
-  const signin = page.getByRole('button', { name: 'Sign in', exact: true });
-  await expect(setup.or(signin)).toBeVisible();
-
-  if (await setup.isVisible().catch(() => false)) {
-    await page.getByLabel('Email').fill(ADMIN_EMAIL);
-    await page.getByLabel('Password', { exact: true }).fill(ADMIN_PASSWORD);
-    await page.getByLabel('Confirm password').fill(ADMIN_PASSWORD);
-    await setup.click();
-    await expect(page).toHaveURL(/\/inventory$/, { timeout: 30_000 });
-    return;
-  }
-
-  await page.getByLabel('Email').fill(ADMIN_EMAIL);
-  await page.getByLabel('Password', { exact: true }).fill(ADMIN_PASSWORD);
-  await signin.click();
-  await expect(page).toHaveURL(/\/inventory$/, { timeout: 30_000 });
-}
 
 const VIEWPORTS = [
   { name: 'desktop', width: 1920, height: 1080 },
@@ -49,7 +26,7 @@ async function captureState(
 
 test.describe('InventoryMGR visual report', () => {
   test.beforeEach(async ({ page }) => {
-    await ensureAdminSession(page);
+    await loginAsAdmin(page, { timeout: 30_000 });
   });
 
   for (const viewport of VIEWPORTS) {

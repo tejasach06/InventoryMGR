@@ -443,24 +443,6 @@
     },
     {
       "column_default": null,
-      "column_name": "created_at",
-      "data_type": "timestamp with time zone",
-      "is_nullable": "NO",
-      "ordinal_position": 4,
-      "table_name": "dropdown_options",
-      "udt_name": "timestamptz"
-    },
-    {
-      "column_default": null,
-      "column_name": "updated_at",
-      "data_type": "timestamp with time zone",
-      "is_nullable": "NO",
-      "ordinal_position": 5,
-      "table_name": "dropdown_options",
-      "udt_name": "timestamptz"
-    },
-    {
-      "column_default": null,
       "column_name": "family",
       "data_type": "USER-DEFINED",
       "is_nullable": "YES",
@@ -2530,11 +2512,6 @@
       "tablename": "storage_volumes"
     },
     {
-      "indexdef": "CREATE INDEX ix_users_email ON public.users USING btree (email)",
-      "indexname": "ix_users_email",
-      "tablename": "users"
-    },
-    {
       "indexdef": "CREATE UNIQUE INDEX users_email_key ON public.users USING btree (email)",
       "indexname": "users_email_key",
       "tablename": "users"
@@ -2593,6 +2570,11 @@
       "indexdef": "CREATE UNIQUE INDEX vm_ip_mappings_pkey ON public.vm_ip_mappings USING btree (id)",
       "indexname": "vm_ip_mappings_pkey",
       "tablename": "vm_ip_mappings"
+    },
+    {
+      "indexdef": "CREATE INDEX ix_vm_networks_ip_address_role ON public.vm_networks USING btree (ip_address, role)",
+      "indexname": "ix_vm_networks_ip_address_role",
+      "tablename": "vm_networks"
     },
     {
       "indexdef": "CREATE INDEX ix_vm_networks_vm_id ON public.vm_networks USING btree (vm_id)",

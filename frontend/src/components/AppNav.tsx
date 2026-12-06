@@ -6,7 +6,7 @@ import { ReactNode } from 'react';
 import type { User } from '../api/types';
 import { cn } from '../lib/classNames';
 
-export interface NavItem {
+interface NavItem {
   to: string;
   label: string;
   visible: boolean;

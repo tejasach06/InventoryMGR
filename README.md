@@ -114,7 +114,7 @@ behaviour, see the
 
 Database migrations are a native SQL chain that stays compatible with the old
 Alembic history. The `alembic_version` table is the ledger, and the current head
-is `0028`.
+is `0029`.
 
 ## Repository layout
 

@@ -18,7 +18,7 @@ const actionTone: Record<ImportAction, BadgeTone> = {
   decommission: { type: 'status', value: 'decommissioned' },
 };
 
-export interface PreviewSummary {
+interface PreviewSummary {
   create: number;
   update: number;
   unchanged: number;

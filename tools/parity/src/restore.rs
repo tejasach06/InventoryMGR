@@ -223,14 +223,10 @@ pub fn run(binary: &Path, output: &Path) -> Result<()> {
     let scratch_guard = Scratch::new(&std::env::temp_dir(), "inventorymgr-restore-")?;
     let scratch = &scratch_guard.0;
     let release = scratch.join("restore-release");
-    let mut container = Container { name: format!("inventorymgr-rust-parity-{}", common::token(6)), port: 0 };
+    let container = Container::start()?;
     let mut cleanup = Cleanup::default();
     cleanup.releases.push(release.clone());
     let mut results = json!({});
-    common::command(&["podman", "run", "--detach", "--name", &container.name, "--publish", "127.0.0.1::5432", "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "docker.io/library/postgres:17-bookworm@sha256:858bb5e98eed02eb8cafbcdc007f9a65d1b613972028944a8ec2133ccaf80d27"])?;
-    container.port = common::command(&["podman", "port", &container.name, "5432/tcp"])?.rsplit(':').next().ok_or("Missing PostgreSQL port")?.parse()?;
-    wait_until(|| Ok(Command::new("podman").args(["exec", &container.name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"])
-        .stdout(Stdio::null()).stderr(Stdio::null()).status()?.success()), "PostgreSQL readiness timed out", 30)?;
     container.create_db("parity_restore")?;
     let sql = |text: &str| container.sql("parity_restore", text);
     let pg_bin = scratch.join("pg-bin");

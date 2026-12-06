@@ -6,17 +6,11 @@ import { filterBarClass, inputClass, secondaryButtonClass } from './ui';
 import { ColumnDrawer } from './ColumnDrawer';
 import { ActiveFilterChips } from './filters/ActiveFilterChips';
 import { FilterDrawer } from './filters/FilterDrawer';
-import { emptyFilterState } from './filters/filterConfig';
+import { activeFilterCount, emptyFilterState } from './filters/filterConfig';
 import type { ColumnConfig } from '../lib/columns';
 import type { Filters, FilterName } from '../lib/inventoryFilters';
 
 type OpenDrawer = 'none' | 'filters' | 'columns';
-
-function activeFilterCount(filters: Filters): number {
-  return (Object.keys(filters) as FilterName[])
-    .filter((name) => name !== 'q')
-    .reduce((total, name) => total + filters[name].length, 0);
-}
 
 export function InventoryToolbar({
   filters,

@@ -52,7 +52,7 @@ pub fn apply(b:&mut QueryBuilder<Postgres>,p:&Params)->Result<(),ApiError>{
  if let Some(q)=first(p,"q").filter(|s|!s.is_empty()){b.push(" AND (");for(i,key)in ["name","cluster","owner","external_id","sr_id","os_distribution","os_version"].iter().enumerate(){if i>0{b.push(" OR ");}b.push(format!("lower(coalesce(v.{key},'')) LIKE ")).push_bind(format!("%{}%",q.trim().to_lowercase()));}b.push(" OR v.tags::text LIKE ").push_bind(format!("%{}%",q.trim()));b.push(" OR EXISTS(SELECT 1 FROM unnest(v.virtual_hosts) vh WHERE lower(vh) LIKE ").push_bind(format!("%{}%",q.trim().to_lowercase())).push(")");for(table,col)in[("vm_networks","ip_address"),("vm_applications","app_name")]{b.push(format!(" OR EXISTS(SELECT 1 FROM {table} x WHERE x.vm_id=v.id AND lower(x.{col}) LIKE ")).push_bind(format!("%{}%",q.trim().to_lowercase())).push(")");}b.push(")");}
  for key in ["owner","tag","application"]{if let Some(values)=p.get(key).filter(|v|!v.is_empty()){let op=first(p,&format!("{key}_op")).unwrap_or(if key=="application"{"contains"}else{"eq"});check_op(op)?;b.push(" AND ");if op=="neq"{b.push("NOT ");}b.push("(");for(i,value)in values.iter().enumerate(){if i>0{b.push(" OR ");}match key{"owner"=>{b.push("(");for(j,col)in["owner","business_owner","technical_owner"].iter().enumerate(){if j>0{b.push(" OR ");}b.push(format!("lower(coalesce(v.{col},'')) = ")).push_bind(value.trim().to_lowercase());}b.push(")");},"tag"=>{b.push("v.tags @> ").push_bind(json!([value.trim()]));},_=>{b.push("EXISTS(SELECT 1 FROM vm_applications a WHERE a.vm_id=v.id AND lower(a.app_name) ");b.push(if op=="contains"{"LIKE "}else{"= "});b.push_bind(if op=="contains"{format!("%{}%",value.trim().to_lowercase())}else{value.trim().to_lowercase()}).push(")");}}}b.push(")");}}
  if let Some(roles)=p.get("ip_role").filter(|v|!v.is_empty()){b.push(" AND EXISTS(SELECT 1 FROM vm_networks n WHERE n.vm_id=v.id AND n.role::text IN (");let mut s=b.separated(",");for role in roles{if !["private","public","backup"].contains(&role.as_str()){return Err(ApiError::invalid("Invalid ip_role"));}s.push_bind(role.clone());}s.push_unseparated("))");}
- if let Some(health)=first(p,"health"){let cond=match health{"below_50"=>"v.health_score<50","below_75"=>"v.health_score<75","complete"=>"v.health_score>=100",_=>return Err(ApiError::invalid("Invalid health"))};b.push(format!(" AND {cond} AND NOT jsonb_path_exists(v.tags,'$[*] ? (@ like_regex \"^(template|backup)$\" flag \"i\")')"));}
+ if let Some(health)=first(p,"health"){let cond=match health{"below_50"=>"v.health_score<50","below_75"=>"v.health_score<75","complete"=>"v.health_score>=100",_=>return Err(ApiError::invalid("Invalid health"))};b.push(format!(" AND {cond} AND {INVENTORY}"));}
  for(key,expr)in[("shutdown_stale","v.status='powered_off' AND coalesce((SELECT max(changed_at) FROM audit_log WHERE vm_id=v.id AND field_name='status' AND new_value='powered_off'),v.created_at)<=now()-interval '90 days'"),("decommission_overdue","v.decommission_date IS NOT NULL AND v.decommission_date<=(now() AT TIME ZONE 'UTC')::date AND v.status<>'decommissioned'"),("missing_ip","NOT EXISTS(SELECT 1 FROM vm_networks WHERE vm_id=v.id)")]{if let Some(value)=boolean(p,key)?{b.push(" AND ");if !value{b.push("NOT ");}b.push(format!("({expr})"));}}
  if let Some(value) = boolean(p, "duplicate_ip")? {
      let predicate = duplicate_ip_predicate(&duplicate_ip_networks());
@@ -69,32 +69,32 @@ pub fn ordering(p:&Params)->Result<String,ApiError>{
         None=>return Ok("v.updated_at DESC,v.name ASC,v.id ASC".into()),
         Some(k)=>k,
     };
-    let order_sql=match key{
-        "name"=>format!("lower(v.name) {dir},v.name ASC,v.id ASC"),
-        "status"=>format!("CASE v.status WHEN 'running' THEN 0 WHEN 'powered_off' THEN 1 WHEN 'unknown' THEN 2 ELSE 3 END {dir},v.name ASC,v.id ASC"),
-        "criticality"=>format!("CASE v.criticality WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END {dir},v.name ASC,v.id ASC"),
-        "health"|"health_score"=>format!("v.health_score {dir},v.name ASC,v.id ASC"),
-        "cpu_cores"=>format!("v.cpu_cores {dir},v.name ASC,v.id ASC"),
-        "memory_mb"=>format!("v.memory_mb {dir},v.name ASC,v.id ASC"),
-        "resources"=>format!("v.cpu_cores {dir},v.memory_mb {dir},v.name ASC,v.id ASC"),
-        "updated_at"=>format!("v.updated_at {dir},v.name ASC,v.id ASC"),
-        "created_at"=>format!("v.created_at {dir},v.name ASC,v.id ASC"),
-        "platform"=>format!("v.platform {dir},v.name ASC,v.id ASC"),
-        "environment"=>format!("v.environment {dir},v.name ASC,v.id ASC"),
-        "cluster"=>format!("lower(v.cluster) {dir},v.name ASC,v.id ASC"),
-        "owner"=>format!("lower(v.owner) {dir},v.name ASC,v.id ASC"),
-        "business_owner"=>format!("lower(v.business_owner) {dir},v.name ASC,v.id ASC"),
-        "technical_owner"=>format!("lower(v.technical_owner) {dir},v.name ASC,v.id ASC"),
-        "datacenter"=>format!("lower(v.datacenter) {dir},v.name ASC,v.id ASC"),
-        "node"=>format!("lower(v.node) {dir},v.name ASC,v.id ASC"),
-        "vm_type"=>format!("lower(v.vm_type::text) {dir},v.name ASC,v.id ASC"),
-        "os_family"=>format!("lower(coalesce(v.os_family::text,'undefined')) {dir},v.name ASC,v.id ASC"),
-        "pmp_enabled"=>format!("v.pmp_enabled {dir},v.name ASC,v.id ASC"),
-        "monitoring_enabled"=>format!("v.monitoring_enabled {dir},v.name ASC,v.id ASC"),
-        "backup_enabled"=>format!("v.backup_enabled {dir},v.name ASC,v.id ASC"),
-        "ha_enabled"=>format!("v.ha_enabled {dir},v.name ASC,v.id ASC"),
-        "virtual_hosts"=>format!("(SELECT lower(vh) FROM unnest(v.virtual_hosts) AS vh ORDER BY lower(vh) ASC LIMIT 1) {dir},v.name ASC,v.id ASC"),
-        "tags"=>format!("(CASE WHEN jsonb_typeof(v.tags)='array' THEN (SELECT lower(elem) FROM jsonb_array_elements_text(v.tags) AS elem ORDER BY lower(elem) ASC LIMIT 1) END) {dir},v.name ASC,v.id ASC"),
+    let primary:std::borrow::Cow<'static,str>=match key{
+        "name"=>"lower(v.name)".into(),
+        "status"=>"CASE v.status WHEN 'running' THEN 0 WHEN 'powered_off' THEN 1 WHEN 'unknown' THEN 2 ELSE 3 END".into(),
+        "criticality"=>"CASE v.criticality WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END".into(),
+        "health"|"health_score"=>"v.health_score".into(),
+        "cpu_cores"=>"v.cpu_cores".into(),
+        "memory_mb"=>"v.memory_mb".into(),
+        "resources"=>format!("v.cpu_cores {dir},v.memory_mb").into(),
+        "updated_at"=>"v.updated_at".into(),
+        "created_at"=>"v.created_at".into(),
+        "platform"=>"v.platform".into(),
+        "environment"=>"v.environment".into(),
+        "cluster"=>"lower(v.cluster)".into(),
+        "owner"=>"lower(v.owner)".into(),
+        "business_owner"=>"lower(v.business_owner)".into(),
+        "technical_owner"=>"lower(v.technical_owner)".into(),
+        "datacenter"=>"lower(v.datacenter)".into(),
+        "node"=>"lower(v.node)".into(),
+        "vm_type"=>"lower(v.vm_type::text)".into(),
+        "os_family"=>"lower(coalesce(v.os_family::text,'undefined'))".into(),
+        "pmp_enabled"=>"v.pmp_enabled".into(),
+        "monitoring_enabled"=>"v.monitoring_enabled".into(),
+        "backup_enabled"=>"v.backup_enabled".into(),
+        "ha_enabled"=>"v.ha_enabled".into(),
+        "virtual_hosts"=>"(SELECT lower(vh) FROM unnest(v.virtual_hosts) AS vh ORDER BY lower(vh) ASC LIMIT 1)".into(),
+        "tags"=>"(CASE WHEN jsonb_typeof(v.tags)='array' THEN (SELECT lower(elem) FROM jsonb_array_elements_text(v.tags) AS elem ORDER BY lower(elem) ASC LIMIT 1) END)".into(),
         "private_ip"|"public_ip"|"backup_ip"=>{
             let role=match key{
                 "private_ip"=>"private",
@@ -103,12 +103,12 @@ pub fn ordering(p:&Params)->Result<String,ApiError>{
                 _=>unreachable!(),
             };
             format!(
-                "(SELECT CASE WHEN n.ip_address ~ '^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){{3}}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$' THEN n.ip_address::inet END FROM vm_networks n WHERE n.vm_id=v.id AND n.role='{role}' ORDER BY n.sort_order, n.id LIMIT 1) {dir}, (SELECT n.ip_address FROM vm_networks n WHERE n.vm_id=v.id AND n.role='{role}' ORDER BY n.sort_order, n.id LIMIT 1) {dir},v.name ASC,v.id ASC"
-            )
+                "(SELECT CASE WHEN n.ip_address ~ '^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){{3}}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$' THEN n.ip_address::inet END FROM vm_networks n WHERE n.vm_id=v.id AND n.role='{role}' ORDER BY n.sort_order, n.id LIMIT 1) {dir}, (SELECT n.ip_address FROM vm_networks n WHERE n.vm_id=v.id AND n.role='{role}' ORDER BY n.sort_order, n.id LIMIT 1)"
+            ).into()
         }
         _=>return Err(ApiError::invalid("Invalid sort")),
     };
-    Ok(order_sql)
+    Ok(format!("{primary} {dir},v.name ASC,v.id ASC"))
 }
 #[cfg(test)]mod validation_tests{use super::*;
  #[test]fn repeated_enum_error_has_query_index(){let p=query(Some("status=running&status=stopped&platform=invalid".into()));let e=validate_query(&p).unwrap_err();let d=e.detail.unwrap();assert!(d.as_array().unwrap().iter().any(|e|e["loc"]==json!(["query","status",1])));assert!(d.as_array().unwrap().iter().any(|e|e["loc"]==json!(["query","platform",0])));}

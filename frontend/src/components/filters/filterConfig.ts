@@ -5,7 +5,7 @@ export type AdvancedFilterName = Exclude<FilterName, 'q'>;
 export type DynamicFilterName = 'owner' | 'cluster' | 'node' | 'tag' | 'application' | 'os_distribution';
 export type CoreFilterName = 'status' | 'platform' | 'criticality';
 
-export type AdvancedFieldConfig =
+type AdvancedFieldConfig =
   | { kind: 'multiSelect'; options: readonly string[]; labels?: Record<string, string> }
   | { kind: 'dynamicMultiSelect'; labels?: Record<string, string> };
 
@@ -111,6 +111,12 @@ const chipTypeOverrides: Partial<Record<AdvancedFilterName, 'environment' | 'pla
   environment: 'environment',
   os_family: 'os_family',
 };
+
+export function activeFilterCount(filters: Filters): number {
+  return (Object.keys(filters) as FilterName[])
+    .filter((name) => name !== 'q')
+    .reduce((total, name) => total + filters[name].length, 0);
+}
 
 /** Semantic colour family a chip should use; anything unmapped falls back to status. */
 export function chipTypeFor(

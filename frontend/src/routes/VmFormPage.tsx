@@ -202,7 +202,7 @@ function DiskRows({ disks, setDisks, errors, onClearError }: {
   );
 }
 
-export function isValidIpv4(ip: string): boolean {
+function isValidIpv4(ip: string): boolean {
   const trimmed = ip.trim();
   if (!trimmed) return false;
   const withoutCidr = trimmed.split('/')[0].trim();
@@ -215,7 +215,7 @@ export function isValidIpv4(ip: string): boolean {
   });
 }
 
-export function deriveNetworkPrecondition(vm: Vm): string {
+function deriveNetworkPrecondition(vm: Vm): string {
   if (vm.network_precondition) return vm.network_precondition;
   const nets = (vm.networks ?? [])
     .map((n) => `${n.ip_address.trim()}:${n.role}:${n.sort_order ?? 0}`)
@@ -238,7 +238,7 @@ interface LoadedMappingItem {
   private_ip: string;
 }
 
-export function hasNetworkConfigChanged(
+function hasNetworkConfigChanged(
   currentNets: LoadedNetworkItem[],
   currentMaps: LoadedMappingItem[],
   initNets: LoadedNetworkItem[],
