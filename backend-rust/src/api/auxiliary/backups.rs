@@ -323,7 +323,6 @@ pub async fn restore(State(state): State<AppState>, request: Request) -> Result<
     {
         let _shared = state.database_access.read().await;
         Admin::from_request_parts(&mut parts, &state).await?;
-        Csrf::from_request_parts(&mut parts, &state).await?;
     }
     let mut authorization = parts.clone();
     let mut multipart = Multipart::from_request(Request::from_parts(parts, body), &state).await
@@ -481,6 +480,41 @@ mod tests {
         assert!(should_run(now,Some(now-chrono::Duration::hours(23)),2));
         assert!(!should_run(now,Some(now-chrono::Duration::hours(25)),3));
         assert!(should_run(now,Some(now-chrono::Duration::hours(36)),3));
+    }
+    #[tokio::test]
+    async fn restore_rejects_invalid_csrf_before_touching_database() {
+        std::env::set_var("APP_ENV", "test");
+        let settings = std::sync::Arc::new(crate::core::config::Settings::from_env());
+        let state = AppState {
+            pool: sqlx::postgres::PgPoolOptions::new()
+                .connect_lazy("postgresql://localhost/unused")
+                .unwrap(),
+            settings: settings.clone(),
+            database_access: std::sync::Arc::new(tokio::sync::RwLock::new(())),
+        };
+        let token = crate::core::security::create_session_token(
+            &Uuid::new_v4().to_string(),
+            "admin",
+            "1",
+            "cred",
+            &settings.jwt_secret,
+        )
+        .unwrap();
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/backups/restore")
+            .header(
+                header::COOKIE,
+                format!(
+                    "{}={token}; {}=expected-csrf",
+                    settings.session_cookie_name, settings.csrf_cookie_name
+                ),
+            )
+            .header("x-csrf-token", "wrong-csrf")
+            .body(Body::empty())
+            .unwrap();
+        let err = restore(State(state), request).await.unwrap_err();
+        assert_eq!(err.status, StatusCode::FORBIDDEN);
     }
 }
 
