@@ -11,21 +11,10 @@ frontend/.env.*
 backups/
 *.pem
 *.key
-**/__pycache__
-**/*.pyc
-**/*.pyo
-**/*.pyd
-**/*.egg-info
-*.egg
-*.whl
 *.gitignore
 *.md
 *.log
 *.tmp
-.venv
-.venv/
-**/node_modules
-**/node_modules
 
 # Dev/tooling config
 .opencode/

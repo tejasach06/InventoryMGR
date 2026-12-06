@@ -121,7 +121,7 @@ async fn setup_status(
 fn db(e: sqlx::Error) -> ApiError {
     ApiError::internal(e.to_string())
 }
-pub async fn cookies(state: &AppState, user: &User, persist: bool, generation: Option<String>) -> Result<HeaderMap, ApiError> {
+async fn cookies(state: &AppState, user: &User, persist: bool, generation: Option<String>) -> Result<HeaderMap, ApiError> {
     let generation = match generation { Some(g) => g, None => user_generation(state, user.id).await? };
     let subject = user.id.to_string();
     let credential = credential_fingerprint(

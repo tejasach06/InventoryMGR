@@ -152,7 +152,7 @@ pub async fn fetch_vm_mapping_pairs(conn: &mut PgConnection, vm_id: Uuid) -> Res
  .await
  .map_err(db_error)
 }
-pub fn canonical_mappings_string(pairs: &[(String, String)]) -> Option<String> {
+fn canonical_mappings_string(pairs: &[(String, String)]) -> Option<String> {
  if pairs.is_empty() {
   None
  } else {
@@ -524,8 +524,8 @@ pub(super) fn vm_deletion_db_error(error: sqlx::Error) -> ApiError {
     tracing::error!(?error, "VM deletion transaction failed");
     ApiError::internal_public(VM_DELETION_FAILED)
 }
-pub async fn warn_pct(conn:&mut PgConnection)->Result<i64,ApiError>{let v:Option<String>=sqlx::query_scalar("SELECT value FROM app_settings WHERE key='storage_usage_warn_pct'").fetch_optional(conn).await.map_err(db_error)?;Ok(v.and_then(|s|s.parse().ok()).unwrap_or(85))}
-pub fn capacity(v:&mut Value,used:&str,total:&str,warn:i64){let cap=v[total].as_f64().unwrap_or(0.);let pct=if cap==0.{None}else{Some((v[used].as_f64().unwrap_or(0.)/cap*1000.).round_ties_even()/10.)};v["used_pct"]=json!(pct);v["over_threshold"]=json!(pct.is_some_and(|p|p>=warn as f64));}
+async fn warn_pct(conn:&mut PgConnection)->Result<i64,ApiError>{let v:Option<String>=sqlx::query_scalar("SELECT value FROM app_settings WHERE key='storage_usage_warn_pct'").fetch_optional(conn).await.map_err(db_error)?;Ok(v.and_then(|s|s.parse().ok()).unwrap_or(85))}
+fn capacity(v:&mut Value,used:&str,total:&str,warn:i64){let cap=v[total].as_f64().unwrap_or(0.);let pct=if cap==0.{None}else{Some((v[used].as_f64().unwrap_or(0.)/cap*1000.).round_ties_even()/10.)};v["used_pct"]=json!(pct);v["over_threshold"]=json!(pct.is_some_and(|p|p>=warn as f64));}
 pub async fn detail(conn:&mut PgConnection,r:Resource,id:Uuid)->Result<Value,ApiError>{
  if r.table=="vms"{return vm_detail(conn,id).await;}let mut v=row(conn,r,id,None).await?;
  if r.table=="physical_clusters"{v["nodes"]=json!(children(conn,NODE,id).await?);}

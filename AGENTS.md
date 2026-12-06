@@ -12,7 +12,7 @@ connection — all data is user-entered or CSV-imported.
 ## Layout
 
 - `backend-rust/src/{core,db,schemas,models,api}` contains the native backend. `api/{accounts,inventory,auxiliary}` owns route groups.
-- `backend-rust/migrations/0001_inventory_schema.sql` contains the native Alembic-compatible revision chain. `alembic_version` remains the ledger at head `0026`.
+- `backend-rust/migrations/0001_inventory_schema.sql` contains the native Alembic-compatible revision chain. `alembic_version` remains the ledger at head `0028`.
 - `frontend/src/{app,routes,components,hooks,lib,api}` — routes are page-level,
   components are shared, `api/` holds typed fetch wrappers, `lib/` is pure
   helpers.
@@ -62,8 +62,8 @@ just web-dev        # Next.js development server on :3000
 5. **CSV import is the sole VM importer.** Disks format:
    `name:size[:storage_name[:storage_type]]`. Proxmox identity match requires
    both `external_id`/`vmid` AND `name`.
-6. **Alerts** are synchronous SQL predicates; `EXCLUDED_TAGS` (`template`,
-   `backup`) filtering is case-insensitive.
+6. **Alerts** are synchronous SQL predicates; the `INVENTORY` predicate in
+   `inventory_alerts.rs` excludes `template`/`backup` tags case-insensitively.
 7. **Admin endpoints** (`/api/settings/ldap`, `/api/settings/app`) require
    `AdminUser`; a plain viewer gets 403 — test both roles when touching them.
    LDAP bind credentials remain encrypted at rest by the Rust backend.
