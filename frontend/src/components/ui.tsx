@@ -598,6 +598,20 @@ export function ProgressBar({ value, label, colorVar = 'var(--color-text-seconda
   );
 }
 
+export function UsageBar({ pct, over, compact = false }: { pct: number | null; over: boolean; compact?: boolean }) {
+  const colorVar = over ? 'var(--color-criticality-critical)' : 'var(--color-text-secondary)';
+  return (
+    <div className={cn('flex items-center', compact ? 'gap-2' : 'gap-3')}>
+      <div className={compact ? 'w-24' : 'flex-1'}>
+        <ProgressBar value={pct ?? 0} label="Storage usage" colorVar={colorVar} />
+      </div>
+      <span className={cn(monoClass, 'tabular-nums', compact ? 'text-sm text-[var(--color-text-secondary)]' : 'w-14 text-right font-semibold')}>
+        {pct === null ? '—' : `${pct}%`}
+      </span>
+    </div>
+  );
+}
+
 /* Chip for filter bar */
 // One neutral style for every active filter: the value's own color already lives on the row badges,
 // so chips stay equal in weight instead of shouting (or vanishing) per value.

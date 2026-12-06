@@ -8,22 +8,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { storage as storageApi } from '../api/storage';
 import { detailMessage } from '../api/core';
 import type { ArrayPayload, StorageArrayListItem } from '../api/types';
-import { Alert, Badge, PageHeader, PageTransition, TableSkeleton, EmptyState, ProgressBar, primaryButtonClass, cardClass, tableWrapClass, tableClass, tableHeadClass, tableBodyClass, tableRowClass, tableCellClass, monoClass } from '../components/ui';
+import { Alert, Badge, PageHeader, PageTransition, TableSkeleton, EmptyState, UsageBar, primaryButtonClass, cardClass, tableWrapClass, tableClass, tableHeadClass, tableBodyClass, tableRowClass, tableCellClass, monoClass } from '../components/ui';
 import { cn } from '../lib/classNames';
 import { useCurrentUser } from '../components/AuthContext';
 import { ArrayForm } from '../components/ArrayForm';
-
-function UsageBar({ pct, over }: { pct: number | null; over: boolean }) {
-  const colorVar = over ? 'var(--color-criticality-critical)' : 'var(--color-text-secondary)';
-  return (
-    <div className="flex items-center gap-2">
-      <div className="w-24">
-        <ProgressBar value={pct ?? 0} label="Storage usage" colorVar={colorVar} />
-      </div>
-      <span className={cn(monoClass, 'text-sm tabular-nums text-[var(--color-text-secondary)]')}>{pct === null ? '—' : `${pct}%`}</span>
-    </div>
-  );
-}
 
 function ThresholdBadge() {
   return <Badge value="Over threshold" tone={{ type: 'criticality', value: 'critical' }} />;
@@ -99,7 +87,7 @@ export function StoragePage() {
                   </td>
                   <td className={tableCellClass}>{a.vendor}</td>
                   <td className={tableCellClass}>{a.datacenter ?? '—'}</td>
-                  <td className={tableCellClass}><UsageBar pct={a.used_pct} over={a.over_threshold} /></td>
+                  <td className={tableCellClass}><UsageBar pct={a.used_pct} over={a.over_threshold} compact /></td>
                   <td className={cn(tableCellClass, monoClass, 'text-right tabular-nums')}>{a.volume_count}</td>
                   <td className={cn(tableCellClass, monoClass, 'text-right tabular-nums')}>{a.lun_count}</td>
                   <td className={cn(tableCellClass, monoClass, 'text-right tabular-nums')}>{a.share_count}</td>
