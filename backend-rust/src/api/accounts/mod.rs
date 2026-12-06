@@ -1,7 +1,7 @@
 mod preferences;
 mod settings;
 use crate::{
-    api::deps::{Admin, ApiError, AppState, Csrf, RequireRole},
+    api::deps::{db_error, Admin, ApiError, AppState, Csrf, RequireRole},
     core::security::hash_password,
     models::user::{User, UserRole},
     schemas::auth::{self, UserRead},
@@ -39,15 +39,12 @@ struct Patch {
     is_active: Option<bool>,
     password: Option<String>,
 }
-fn db(e: sqlx::Error) -> ApiError {
-    ApiError::internal(e.to_string())
-}
 async fn list(State(s): State<AppState>, _: Admin) -> Result<Json<Vec<UserRead>>, ApiError> {
     Ok(Json(
         sqlx::query_as::<_, User>("SELECT * FROM users ORDER BY email")
             .fetch_all(&s.pool)
             .await
-            .map_err(db)?
+            .map_err(db_error)?
             .into_iter()
             .map(Into::into)
             .collect(),
@@ -62,7 +59,7 @@ async fn create(
     let email = auth::email(&p.email)?;
     auth::password(&p.password)?;
     let hash = hash_password(&p.password).map_err(ApiError::internal)?;
-    let user=sqlx::query_as::<_,User>("INSERT INTO users(id,email,password_hash,role,is_active,auth_source,preferences,created_at,updated_at) VALUES($1,$2,$3,$4,$5,'local','{}',now(),now()) RETURNING *").bind(Uuid::new_v4()).bind(email).bind(hash).bind(p.role).bind(p.is_active).fetch_one(&s.pool).await.map_err(|e|if e.as_database_error().is_some_and(|e|e.is_unique_violation()){ApiError::new(StatusCode::CONFLICT,"User email already exists")}else{db(e)})?;
+    let user=sqlx::query_as::<_,User>("INSERT INTO users(id,email,password_hash,role,is_active,auth_source,preferences,created_at,updated_at) VALUES($1,$2,$3,$4,$5,'local','{}',now(),now()) RETURNING *").bind(Uuid::new_v4()).bind(email).bind(hash).bind(p.role).bind(p.is_active).fetch_one(&s.pool).await.map_err(|e|if e.as_database_error().is_some_and(|e|e.is_unique_violation()){ApiError::new(StatusCode::CONFLICT,"User email already exists")}else{db_error(e)})?;
     Ok((StatusCode::CREATED, Json(UserRead::from(user))).into_response())
 }
 async fn update(
@@ -75,16 +72,16 @@ async fn update(
     if let Some(password) = &p.password {
         auth::password(password)?;
     }
-    let mut tx = s.pool.begin().await.map_err(db)?;
+    let mut tx = s.pool.begin().await.map_err(db_error)?;
     sqlx::query("LOCK TABLE users IN EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await
-        .map_err(db)?;
+        .map_err(db_error)?;
     let u = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id=$1")
         .bind(id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(db)?
+        .map_err(db_error)?
         .ok_or_else(|| ApiError::not_found("User not found"))?;
     let role = p.role.unwrap_or(u.role.clone());
     let active = p.is_active.unwrap_or(u.is_active);
@@ -94,7 +91,7 @@ async fn update(
         )
         .fetch_one(&mut *tx)
         .await
-        .map_err(db)?;
+        .map_err(db_error)?;
         if count <= 1 {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
@@ -106,8 +103,8 @@ async fn update(
         Some(password) => hash_password(&password).map_err(ApiError::internal)?,
         None => u.password_hash,
     };
-    let u=sqlx::query_as::<_,User>("UPDATE users SET role=$2,is_active=$3,password_hash=$4,updated_at=now() WHERE id=$1 RETURNING *").bind(id).bind(role).bind(active).bind(hash).fetch_one(&mut *tx).await.map_err(db)?;
-    tx.commit().await.map_err(db)?;
+    let u=sqlx::query_as::<_,User>("UPDATE users SET role=$2,is_active=$3,password_hash=$4,updated_at=now() WHERE id=$1 RETURNING *").bind(id).bind(role).bind(active).bind(hash).fetch_one(&mut *tx).await.map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
     Ok(Json(u.into()))
 }
 async fn delete(
@@ -116,16 +113,16 @@ async fn delete(
     _csrf: Csrf,
     UserId(id): UserId,
 ) -> Result<Response, ApiError> {
-    let mut tx = s.pool.begin().await.map_err(db)?;
+    let mut tx = s.pool.begin().await.map_err(db_error)?;
     sqlx::query("LOCK TABLE users IN EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await
-        .map_err(db)?;
+        .map_err(db_error)?;
     let u = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id=$1")
         .bind(id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(db)?
+        .map_err(db_error)?
         .ok_or_else(|| ApiError::not_found("User not found"))?;
     if id == current.id {
         return Err(ApiError::new(
@@ -139,7 +136,7 @@ async fn delete(
         )
         .fetch_one(&mut *tx)
         .await
-        .map_err(db)?;
+        .map_err(db_error)?;
         if count <= 1 {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
@@ -157,7 +154,7 @@ async fn delete(
                 "User has linked records (audit log, imports). Deactivate the account instead.",
             )
         })?;
-    tx.commit().await.map_err(db)?;
+    tx.commit().await.map_err(db_error)?;
     Ok((StatusCode::NO_CONTENT, [(header::CONTENT_TYPE, "application/json")]).into_response())
 }
 impl crate::api::deps::JsonSchema for Create {

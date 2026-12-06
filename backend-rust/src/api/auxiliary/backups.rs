@@ -6,7 +6,7 @@ use sqlx::{Connection, PgConnection};
 use std::{path::{Path as FsPath, PathBuf}, time::Duration};
 use tokio::{io::AsyncWriteExt, process::Command};
 use uuid::Uuid;
-use crate::api::deps::{block_restore_auth, invalidate_sessions, RESTORE_AUTH_MARKER, Admin, ApiError, AppState, Csrf};
+use crate::api::deps::{block_restore_auth, clear_auth_cookies, invalidate_sessions, RESTORE_AUTH_MARKER, Admin, ApiError, AppState, Csrf};
 use super::{db_error, setting};
 
 const LOCK_KEY: i64 = 8_273_641_905;
@@ -126,7 +126,7 @@ fn executable(state: &AppState,command: &str) -> PathBuf { if state.settings.pg_
 fn stderr_tail(bytes: &[u8]) -> String { String::from_utf8_lossy(bytes).chars().rev().take(2000).collect::<String>().chars().rev().collect() }
 /// Splits a libpq URL into a password-free URL (safe for argv) and the password, which belongs in PGPASSWORD only.
 fn split_password(database_url: &str) -> Result<(String, Option<String>), ApiError> {
-    let mut url = reqwest::Url::parse(database_url).map_err(|e| ApiError::internal(e.to_string()))?;
+    let mut url = url::Url::parse(database_url).map_err(|e| ApiError::internal(e.to_string()))?;
     let mut password = url.password().map(percent_decode);
     url.set_password(None).map_err(|_| ApiError::internal("database URL cannot carry a password"))?;
     let (kept, from_query): (Vec<_>, Vec<_>) = url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).partition(|(k, _)| k != "password");
@@ -258,7 +258,7 @@ impl Drop for StagingDatabase {
     }
 }
 async fn stage_archive(state: &AppState, archive: &FsPath) -> Result<TempFile, ApiError> {
-    let mut url = reqwest::Url::parse(&state.settings.database_url).map_err(|e|ApiError::internal(e.to_string()))?;
+    let mut url = url::Url::parse(&state.settings.database_url).map_err(|e|ApiError::internal(e.to_string()))?;
     let live_oid: i64 = sqlx::query_scalar("SELECT oid::bigint FROM pg_database WHERE datname=current_database()")
         .fetch_one(&state.pool).await.map_err(db_error)?;
     let name = format!("im_restore_{live_oid}_{}", Uuid::new_v4().simple());
@@ -402,14 +402,7 @@ pub async fn restore(State(state): State<AppState>, request: Request) -> Result<
         Some(message)=>ApiError::internal(message).into_response(),
         None=>Json(job(&state,id).await?).into_response(),
     };
-    let secure=if state.settings.secure_cookies {"; Secure"} else {""};
-    for (cookie,path,samesite) in [
-        (state.settings.session_cookie_name.as_str(),"/","Lax"),
-        (state.settings.csrf_cookie_name.as_str(),"/","Lax"),
-        ("inventorymgr_refresh","/api/auth/refresh","Strict"),
-    ] {
-        response.headers_mut().append(header::SET_COOKIE,HeaderValue::from_str(&format!("{cookie}=; Path={path}; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite={samesite}{secure}")).map_err(|e|ApiError::internal(e.to_string()))?);
-    }
+    clear_auth_cookies(response.headers_mut(), &state.settings)?;
     Ok(response)
 }
 

@@ -8,7 +8,7 @@ use crate::{
 use axum::{
     body::HttpBody,
     extract::FromRequestParts,
-    http::{header, request::Parts, StatusCode},
+    http::{header, request::Parts, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -69,6 +69,25 @@ impl ApiError {
     pub fn internal_public(message: impl Into<String>) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, message)
     }
+}
+pub(crate) const ACCENTS: &[&str] = &["orange", "blue", "violet", "emerald", "rose", "amber"];
+pub(crate) fn db_error(e: sqlx::Error) -> ApiError {
+    ApiError::internal(e.to_string())
+}
+pub(crate) fn clear_auth_cookies(headers: &mut HeaderMap, settings: &Settings) -> Result<(), ApiError> {
+    let secure = if settings.secure_cookies { "; Secure" } else { "" };
+    for (cookie, path, samesite) in [
+        (settings.session_cookie_name.as_str(), "/", "Lax"),
+        (settings.csrf_cookie_name.as_str(), "/", "Lax"),
+        ("inventorymgr_refresh", "/api/auth/refresh", "Strict"),
+    ] {
+        let value = format!("{cookie}=; Path={path}; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite={samesite}{secure}");
+        headers.append(
+            header::SET_COOKIE,
+            HeaderValue::from_str(&value).map_err(|e| ApiError::internal(e.to_string()))?,
+        );
+    }
+    Ok(())
 }
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -384,6 +403,31 @@ mod tests {
             ])));
         }
     }
+    #[test]
+    fn clear_auth_cookies_emits_exact_set_cookie_headers() {
+        std::env::set_var("APP_ENV", "test");
+        let mut settings = Settings::from_env();
+        settings.session_cookie_name = "im_sess".into();
+        settings.csrf_cookie_name = "im_csrf".into();
+        for (secure_cookies, suffix) in [(false, ""), (true, "; Secure")] {
+            settings.secure_cookies = secure_cookies;
+            let mut headers = HeaderMap::new();
+            clear_auth_cookies(&mut headers, &settings).unwrap();
+            let values: Vec<&str> = headers
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .map(|v| v.to_str().unwrap())
+                .collect();
+            assert_eq!(
+                values,
+                vec![
+                    format!("im_sess=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax{suffix}"),
+                    format!("im_csrf=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax{suffix}"),
+                    format!("inventorymgr_refresh=; Path=/api/auth/refresh; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict{suffix}"),
+                ]
+            );
+        }
+    }
 }
 pub fn validate_fields(
     value: &mut serde_json::Value,
@@ -499,8 +543,7 @@ pub fn validate_fields(
                 ))
             }
             FieldKind::Accent
-                if !["orange", "blue", "violet", "emerald", "rose", "amber"]
-                    .contains(&input.as_str().unwrap_or("")) =>
+                if !ACCENTS.contains(&input.as_str().unwrap_or("")) =>
             {
                 Some((
                     "literal_error",

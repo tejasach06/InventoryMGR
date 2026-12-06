@@ -19,7 +19,6 @@ const BOOLS: &[&str]=&["monitoring_enabled","ha_enabled","backup_enabled","pmp_e
 const DATES: &[&str]=&["last_patch_date","last_vuln_scan_date","decommission_date","last_verified_at"];
 const IP_ROLES: &[(&str,&str)]=&[("private_ip","private"),("public_ip","public"),("backup_ip","backup")];
 const SNAPSHOT: &str="SELECT to_jsonb(v) || jsonb_build_object('disks',COALESCE((SELECT jsonb_agg(to_jsonb(d) ORDER BY d.sort_order,d.id) FROM vm_disks d WHERE d.vm_id=v.id),'[]'::jsonb),'networks',COALESCE((SELECT jsonb_agg(to_jsonb(n) ORDER BY n.sort_order,n.id) FROM vm_networks n WHERE n.vm_id=v.id),'[]'::jsonb),'applications',COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.app_name) FROM vm_applications a WHERE a.vm_id=v.id),'[]'::jsonb),'ip_mappings',COALESCE((SELECT jsonb_agg(jsonb_build_object('public_ip',pub.ip_address,'private_ip',priv.ip_address) ORDER BY pub.ip_address ASC,priv.ip_address ASC,m.id ASC) FROM vm_ip_mappings m JOIN vm_networks pub ON pub.id=m.public_ip_id JOIN vm_networks priv ON priv.id=m.private_ip_id WHERE m.vm_id=v.id),'[]'::jsonb)) FROM vms v";
-const HEALTH: &str="UPDATE vms v SET health_score=CASE WHEN EXISTS(SELECT 1 FROM jsonb_array_elements_text(v.tags) t WHERE lower(btrim(t))='template') THEN 0 ELSE (CASE WHEN COALESCE(v.description,'')<>'' THEN 10 ELSE 0 END)+(CASE WHEN COALESCE(v.owner,'')<>'' OR COALESCE(v.business_owner,'')<>'' OR COALESCE(v.technical_owner,'')<>'' THEN 15 ELSE 0 END)+(CASE WHEN EXISTS(SELECT 1 FROM vm_applications a WHERE a.vm_id=v.id) THEN 20 ELSE 0 END)+(CASE WHEN EXISTS(SELECT 1 FROM vm_networks n WHERE n.vm_id=v.id) THEN 15 ELSE 0 END)+(CASE WHEN EXISTS(SELECT 1 FROM vm_disks d WHERE d.vm_id=v.id) THEN 15 ELSE 0 END)+(CASE WHEN v.monitoring_enabled THEN 10 ELSE 0 END)+(CASE WHEN v.decommission_date IS NOT NULL THEN 15 ELSE 0 END) END WHERE v.id=$1";
 
 fn text<'a>(value: &'a Value,key: &str) -> &'a str {value[key].as_str().unwrap_or("")}
 fn error(field: &str,message: impl Into<String>) -> Value {json!({"field":field,"message":message.into()})}
@@ -725,7 +724,7 @@ pub async fn commit(State(state):State<AppState>,user:Editor,_:Csrf,Path(id):Pat
         }
         let outcome=commit_row(&mut tx,row,user.0.id).await;
         let vm=match outcome {Ok(id)=>id,Err(error) if matches!(error.status,StatusCode::CONFLICT|StatusCode::FORBIDDEN|StatusCode::NOT_FOUND)=>return Err(error),Err(error)=>return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY,format!("Row {} failed to import: {}",row["row_number"],error.message)))};
-        sqlx::query(HEALTH).bind(vm).execute(&mut *tx).await.map_err(db_error)?;
+        crate::api::inventory::service::health(&mut tx, vm).await?;
         let key=match action{"create"=>"created","decommission"=>"decommissioned",_=>"updated"};result[key]=json!(result[key].as_i64().unwrap()+1);
     }
     sqlx::query("UPDATE csv_import_batches SET status='committed',committed_at=now(),summary=summary||'{\"committed\":true}'::jsonb WHERE id=$1").bind(id).execute(&mut *tx).await.map_err(db_error)?;
