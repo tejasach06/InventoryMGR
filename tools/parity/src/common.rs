@@ -7,8 +7,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub type Result<T, E = Box<dyn std::error::Error + Send + Sync>> = std::result::Result<T, E>;
-pub const PASSWORD: &str = "parity-only-correct-horse-battery";
-pub const ZERO: &str = "00000000-0000-0000-0000-000000000001";
 pub const POSTGRES_IMAGE: &str = "docker.io/library/postgres:17-bookworm@sha256:858bb5e98eed02eb8cafbcdc007f9a65d1b613972028944a8ec2133ccaf80d27";
 
 pub fn root() -> PathBuf {
@@ -93,10 +91,6 @@ impl Container {
         format!("postgresql://postgres@127.0.0.1:{}/{db}", self.port)
     }
 
-    pub fn internal_url(&self, db: &str) -> String {
-        format!("postgresql://postgres@127.0.0.1:5432/{db}")
-    }
-
     pub fn env(&self, db: &str, port: u16, backup: &Path) -> HashMap<String, String> {
         HashMap::from([
             ("APP_ENV".into(), "test".into()),
@@ -104,7 +98,6 @@ impl Container {
             ("JWT_SECRET".into(), token(32)),
             ("HOST".into(), "127.0.0.1".into()),
             ("PORT".into(), port.to_string()),
-            ("BIND_ADDR".into(), format!("127.0.0.1:{port}")),
             ("BACKUP_DIR".into(), backup.to_string_lossy().into_owned()),
         ])
     }
