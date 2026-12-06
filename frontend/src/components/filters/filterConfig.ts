@@ -5,7 +5,7 @@ export type AdvancedFilterName = Exclude<FilterName, 'q'>;
 export type DynamicFilterName = 'owner' | 'cluster' | 'node' | 'tag' | 'application' | 'os_distribution';
 export type CoreFilterName = 'status' | 'platform' | 'criticality';
 
-export type AdvancedFieldConfig =
+type AdvancedFieldConfig =
   | { kind: 'multiSelect'; options: readonly string[]; labels?: Record<string, string> }
   | { kind: 'dynamicMultiSelect'; labels?: Record<string, string> };
 
