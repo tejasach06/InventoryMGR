@@ -321,7 +321,13 @@ pub async fn parent_list(conn:&mut PgConnection,r:Resource)->Result<Vec<Value>,A
  let mut rows:Vec<Value>=sqlx::query_scalar(sql).fetch_all(&mut *conn).await.map_err(db_error)?;
  if r.table=="storage_arrays"{let warn=warn_pct(conn).await?;for row in &mut rows{capacity(row,"used_capacity_gb","total_capacity_gb",warn);}}Ok(rows)
 }
-pub async fn audit(conn:&mut PgConnection,id:Uuid,user:Uuid,old:&Value,new:&Value)->Result<(),ApiError>{for field in VM.fields.split_whitespace(){if old.get(field)!=new.get(field){let stringify=|v:Option<&Value>|v.filter(|v|!v.is_null()).map(|v|match v{Value::String(s)=>s.clone(),Value::Bool(b)=>if *b{"True".into()}else{"False".into()},Value::Array(a)=>format!("[{}]",a.iter().map(|v|match v{Value::String(s)=>format!("\'{}\'",s.replace("\\","\\\\").replace("\'","\\\'")),_=>v.to_string()}).collect::<Vec<_>>().join(", ")),_=>v.to_string()});sqlx::query("INSERT INTO audit_log(id,vm_id,user_id,field_name,old_value,new_value,changed_at) VALUES($1,$2,$3,$4,$5,$6,now())").bind(Uuid::new_v4()).bind(id).bind(user).bind(field).bind(stringify(old.get(field))).bind(stringify(new.get(field))).execute(&mut *conn).await.map_err(db_error)?;}}Ok(())}
+fn python_value(value:&Value,in_list:bool)->Option<String>{match value{Value::Null=>None,Value::String(s)=>Some(if in_list{format!("'{}'",s.replace('\\',"\\\\").replace('\'',"\\'"))}else{s.clone()}),Value::Bool(b)=>Some(if *b{"True".into()}else{"False".into()}),Value::Array(items)=>Some(format!("[{}]",items.iter().map(|item|python_value(item,true).unwrap_or_else(||"None".into())).collect::<Vec<_>>().join(", "))),_=>Some(value.to_string())}}
+pub(crate) async fn insert_audit_entry(conn:&mut PgConnection,vm_id:Uuid,user_id:Uuid,field:&str,old:Option<&Value>,new:Option<&Value>)->Result<(),ApiError>{
+ let stringify=|v:Option<&Value>|v.and_then(|val|python_value(val,false));
+ sqlx::query("INSERT INTO audit_log(id,vm_id,user_id,field_name,old_value,new_value,changed_at) VALUES($1,$2,$3,$4,$5,$6,now())").bind(Uuid::new_v4()).bind(vm_id).bind(user_id).bind(field).bind(stringify(old)).bind(stringify(new)).execute(&mut *conn).await.map_err(db_error)?;
+ Ok(())
+}
+pub async fn audit(conn:&mut PgConnection,id:Uuid,user:Uuid,old:&Value,new:&Value)->Result<(),ApiError>{for field in VM.fields.split_whitespace(){if old.get(field)!=new.get(field){insert_audit_entry(conn,id,user,field,old.get(field),new.get(field)).await?;}}Ok(())}
 pub async fn mutate_vm(pool:&PgPool,id:Option<Uuid>,payload:Value,user:Uuid)->Result<Value,ApiError>{
  validate_vm_request(&payload,id.is_none())?;
  let mut tx=pool.begin().await.map_err(db_error)?;

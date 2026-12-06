@@ -543,10 +543,6 @@ async fn insert_row(connection:&mut PgConnection,row:ImportRow<'_>)->Result<(),A
         .bind(Uuid::new_v4()).bind(row.batch).bind(row.number).bind(row.raw).bind(row.normalized).bind(row.action).bind(row.target).bind(row.errors).bind(row.warnings).bind(row.changes).execute(connection).await.map_err(db_error)?;Ok(())
 }
 
-fn python_value(value:&Value,in_list:bool)->Option<String>{match value{Value::Null=>None,Value::String(s)=>Some(if in_list{format!("'{}'",s.replace('\\',"\\\\").replace('\'',"\\'"))}else{s.clone()}),Value::Bool(b)=>Some(if *b{"True".into()}else{"False".into()}),Value::Array(items)=>Some(format!("[{}]",items.iter().map(|item|python_value(item,true).unwrap_or_else(||"None".into())).collect::<Vec<_>>().join(", "))),_=>Some(value.to_string())}}
-async fn audit(connection:&mut PgConnection,vm:Uuid,user:Uuid,field:&str,old:&Value,new:&Value)->Result<(),ApiError>{
-    sqlx::query("INSERT INTO audit_log(id,vm_id,user_id,field_name,old_value,new_value,changed_at) VALUES($1,$2,$3,$4,$5,$6,now())").bind(Uuid::new_v4()).bind(vm).bind(user).bind(field).bind(python_value(old,false)).bind(python_value(new,false)).execute(connection).await.map_err(db_error)?;Ok(())
-}
 fn mutation_error(error:sqlx::Error)->ApiError{if error.as_database_error().is_some_and(|e|e.is_unique_violation()){ApiError::new(StatusCode::CONFLICT,"VM identity already exists")}else{db_error(error)}}
 async fn write_vm(connection:&mut PgConnection,vm:Option<&Value>,normalized:&Value,user:Uuid)->Result<Uuid,ApiError>{
     if normalized.get("sr_id").and_then(Value::as_str).is_some_and(|s|s.chars().count()>50){return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY,"sr_id must have at most 50 characters"));}
@@ -554,7 +550,7 @@ async fn write_vm(connection:&mut PgConnection,vm:Option<&Value>,normalized:&Val
         let id=Uuid::parse_str(text(vm,"id")).map_err(|e|ApiError::internal(e.to_string()))?;
         let values=updates(normalized,vm);
         let fields:Vec<_>=values.as_object().unwrap().keys().filter(|key|COLUMNS.contains(&key.as_str())).collect();
-        for key in &fields{if vm[*key]!=values[*key]{audit(connection,id,user,key,&vm[*key],&values[*key]).await?;}}
+        for key in &fields{if vm[*key]!=values[*key]{crate::api::inventory::service::insert_audit_entry(connection,id,user,key,Some(&vm[*key]),Some(&values[*key])).await?;}}
         let mut assignments=fields.iter().map(|key|format!("{key}=(jsonb_populate_record(NULL::vms,$1)).{key}")).collect::<Vec<_>>();assignments.push("updated_by_id=$2".into());assignments.push("updated_at=now()".into());
         sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE vms SET {} WHERE id=$3",assignments.join(",")))).bind(values).bind(user).bind(id).execute(connection).await.map_err(mutation_error)?;
         Ok(id)
@@ -580,7 +576,7 @@ async fn attach_children(connection:&mut PgConnection,id:Uuid,raw:&Value,user:Uu
     for p in plan.ip_plans{for (network,address) in p.retargets{
         let net_id=Uuid::parse_str(text(&network,"id")).map_err(|e|ApiError::internal(e.to_string()))?;
         sqlx::query("UPDATE vm_networks SET ip_address=$2 WHERE id=$1").bind(net_id).bind(&address).execute(&mut *connection).await.map_err(db_error)?;
-        audit(connection,id,user,p.header,&network["ip_address"],&json!(address)).await?;
+        crate::api::inventory::service::insert_audit_entry(connection,id,user,p.header,Some(&network["ip_address"]),Some(&json!(address))).await?;
     }for address in p.inserts{
         sqlx::query("INSERT INTO vm_networks(id,vm_id,ip_address,role,sort_order) VALUES($1,$2,$3,$4::network_role,$5)").bind(Uuid::new_v4()).bind(id).bind(address).bind(p.role).bind(order).execute(&mut *connection).await.map_err(db_error)?;order+=1;
     }}
