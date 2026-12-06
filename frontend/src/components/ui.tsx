@@ -98,7 +98,7 @@ export function Badge({
 }
 
 /* PageHeader */
-export interface PageHeaderProps {
+interface PageHeaderProps {
   title: string;
   context?: ReactNode;
   eyebrow?: ReactNode;
@@ -449,7 +449,7 @@ export function RemoveButton({ onClick, label, disabled = false }: { onClick: ()
   );
 }
 
-export function slugifyTitle(title: string): string {
+function slugifyTitle(title: string): string {
   return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 }
 

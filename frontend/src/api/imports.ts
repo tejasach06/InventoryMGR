@@ -8,7 +8,6 @@ export const imports = {
     body.set('full_inventory', String(fullInventory));
     return apiRequest<ImportBatch>('/imports/preview', { method: 'POST', body });
   },
-  getImport: (id: string) => apiRequest<ImportBatch>(`/imports/${id}`),
   commitImport: (id: string, confirmDecommission = false) =>
     apiRequest<CommitResult>(`/imports/${id}/commit`, {
       method: 'POST',
