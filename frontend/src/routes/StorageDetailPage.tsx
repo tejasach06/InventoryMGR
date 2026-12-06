@@ -9,7 +9,7 @@ import { settings as settingsApi } from '../api/settings';
 import { detailMessage } from '../api/core';
 import type { ArrayPayload, StorageArray, StorageVolume } from '../api/types';
 import {
-  Alert, ConfirmDialog, PageHeader, PageTransition, Skeleton, Spinner, RemoveButton, ProgressBar, cardClass, inputClass,
+  Alert, ConfirmDialog, PageHeader, PageTransition, Skeleton, Spinner, RemoveButton, UsageBar, cardClass, inputClass,
   tableClass, tableBodyClass, tableCellClass, monoClass,
   dangerButtonClass, primaryButtonClass, secondaryButtonClass, sectionTitleClass,
 } from '../components/ui';
@@ -65,20 +65,6 @@ function InlineAddForm({ fields, onSubmit, pending }: {
         </button>
       </div>
       {error && <p className="mt-1.5 text-sm text-[var(--color-criticality-critical)]">{error}</p>}
-    </div>
-  );
-}
-
-function UsageBar({ pct, over }: { pct: number | null; over: boolean }) {
-  const colorVar = over ? 'var(--color-criticality-critical)' : 'var(--color-text-secondary)';
-  return (
-    <div className="flex items-center gap-3">
-      <div className="flex-1">
-        <ProgressBar value={pct ?? 0} label="Storage usage" colorVar={colorVar} />
-      </div>
-      <span className={cn(monoClass, 'w-14 text-right font-semibold tabular-nums')}>
-        {pct === null ? '—' : `${pct}%`}
-      </span>
     </div>
   );
 }
