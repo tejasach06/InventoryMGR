@@ -10,7 +10,6 @@ use crate::api::inventory::{
     MAX_CSV_BATCH_MAPPINGS, MAX_ENDPOINT_LENGTH, MAX_MAPPINGS_PER_VM, VIRTUAL_HOST_MAX_COUNT,
     VIRTUAL_HOST_MAX_LEN,
 };
-pub const MAX_CSV_MAPPINGS_PER_ROW: usize = MAX_MAPPINGS_PER_VM;
 use super::db_error;
 
 const COLUMNS: &[&str]=&["name","external_id","virtual_hosts","sr_id","platform","datacenter","cluster","node","status","environment","criticality","vm_type","cpu_cores","memory_mb","os_family","os_distribution","os_version","owner","business_owner","technical_owner","monitoring_enabled","pmp_enabled","ha_enabled","backup_enabled","backup_location","tags","last_patch_date","last_vuln_scan_date","last_verified_at","decommission_date","security_remarks","description"];
@@ -67,8 +66,8 @@ fn parse_ip_mappings(raw: &Value, errors: &mut Vec<Value>) -> Option<Vec<(String
     let raw_val = raw.get("ip_mappings")?.as_str()?;
     if raw_val.trim().is_empty() { return None; }
     let raw_parts: Vec<_> = parts(raw_val).collect();
-    if raw_parts.len() > MAX_CSV_MAPPINGS_PER_ROW {
-        errors.push(error("ip_mappings", format!("must have at most {MAX_CSV_MAPPINGS_PER_ROW} mapping pairs")));
+    if raw_parts.len() > MAX_MAPPINGS_PER_VM {
+        errors.push(error("ip_mappings", format!("must have at most {MAX_MAPPINGS_PER_VM} mapping pairs")));
         return Some(Vec::new());
     }
     let mut pairs = Vec::new();
@@ -359,8 +358,8 @@ fn plan_networks_and_mappings(vm: Option<&Value>, raw: &Value) -> NetworkMapping
 
         let existing_mappings = vm.and_then(|v| v.get("ip_mappings")).and_then(Value::as_array);
         let existing_count = existing_mappings.map(|a| a.len()).unwrap_or(0);
-        if !new_mapping_pairs.is_empty() && (existing_count + new_mapping_pairs.len()) > MAX_CSV_MAPPINGS_PER_ROW {
-            mapping_errors.push(error("ip_mappings", format!("cannot exceed {MAX_CSV_MAPPINGS_PER_ROW} IP mapping pairs for this VM")));
+        if !new_mapping_pairs.is_empty() && (existing_count + new_mapping_pairs.len()) > MAX_MAPPINGS_PER_VM {
+            mapping_errors.push(error("ip_mappings", format!("cannot exceed {MAX_MAPPINGS_PER_VM} IP mapping pairs for this VM")));
         }
     }
 
