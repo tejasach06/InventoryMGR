@@ -81,7 +81,7 @@ Starting with schema revision `0027`, the foreign key constraint `audit_log_vm_i
 
 The native migrator in `backend-rust/src/db/mod.rs` executes the embedded revision chain in `backend-rust/migrations/0001_inventory_schema.sql` through SQLx.
 Startup uses a PostgreSQL advisory lock. Empty databases receive the full chain.
-Recognized historical Alembic revisions receive the remaining upgrades through head `0028`.
+Recognized historical Alembic revisions receive the remaining upgrades through head `0029`.
 Schema revision `0027` drops `audit_log_vm_id_fkey` to preserve audit records on VM deletion, and adds the `vm_deletion_receipts` table for idempotent retry tracking.
 
 `alembic_version.version_num` remains the revision ledger.
@@ -117,7 +117,7 @@ Both `template` and `backup` tags exclude VMs from alert predicates, regardless 
 | Frontend returns 502 | Confirm backend health and the `INVENTORYMGR_API_URL` network address. |
 | LDAP login fails | Inspect the admin-only LDAP settings and confirm that the bind credential decrypts with the configured `JWT_SECRET`. |
 | Settings endpoint returns 403 | These endpoints require an administrator. |
-| Migration drift | Compare `alembic_version` with head `0028`. Test repair on an isolated copy before touching live data. |
+| Migration drift | Compare `alembic_version` with head `0029`. Test repair on an isolated copy before touching live data. |
 | Backup filename rejected | Keep the generated archive name. Only the documented timestamp, label, optional UUID suffix, and `.dump` extension are allowed. |
 | Access blocked after restore failure | Check restore and invalidation errors before restarting. Confirm database integrity and session-generation persistence before reopening access. |
 
@@ -231,7 +231,7 @@ and HTTP requests have five-second limits. Diagnostic commands have 15-second
 limits and retain at most 100 lines / 5 MiB per stream. Build logs are retained
 separately. Secrets are generated per run and redacted from diagnostic output.
 
-Checks include PostgreSQL revision `0028`, PostgreSQL 17 clients, application UID
+Checks include PostgreSQL revision `0029`, PostgreSQL 17 clients, application UID
 1000, actual running image IDs, direct health, frontend availability, API routing
 through the frontend, and 60 seconds of healthy service state without unexpected
 restarts. Compose also restarts against the same database volume. Quadlet starts

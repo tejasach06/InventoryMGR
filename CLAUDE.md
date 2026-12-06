@@ -28,7 +28,7 @@ All via `just` (see `justfile`):
 ## Architecture
 
 - Backend layering is one-directional: `core`, `db`, `models`, `schemas` must not depend on `api` route handlers. Route groups live in `backend-rust/src/api/{accounts,inventory,auxiliary}`.
-- Migrations are a native SQL chain in `backend-rust/migrations/` that stays compatible with the old Alembic history. `alembic_version` is still the ledger (head `0028`). Never rewrite historical revisions. Extend the chain and verify with `tools/parity` (`cargo run --locked --bin parity -- migrations --rust-binary <path> --output <dir>`).
+- Migrations are a native SQL chain in `backend-rust/migrations/` that stays compatible with the old Alembic history. `alembic_version` is still the ledger (head `0029`). Never rewrite historical revisions. Extend the chain and verify with `tools/parity` (`cargo run --locked --bin parity -- migrations --rust-binary <path> --output <dir>`).
 - Frontend: `routes/` are page-level, `components/` shared, `api/` typed fetch wrappers, `lib/` pure helpers. Reuse primitives in `components/ui.tsx` before adding new styling.
 
 ## Gotchas
