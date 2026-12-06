@@ -112,6 +112,12 @@ const chipTypeOverrides: Partial<Record<AdvancedFilterName, 'environment' | 'pla
   os_family: 'os_family',
 };
 
+export function activeFilterCount(filters: Filters): number {
+  return (Object.keys(filters) as FilterName[])
+    .filter((name) => name !== 'q')
+    .reduce((total, name) => total + filters[name].length, 0);
+}
+
 /** Semantic colour family a chip should use; anything unmapped falls back to status. */
 export function chipTypeFor(
   name: AdvancedFilterName,
