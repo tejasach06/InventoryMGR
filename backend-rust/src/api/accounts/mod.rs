@@ -62,6 +62,33 @@ async fn create(
     let user=sqlx::query_as::<_,User>("INSERT INTO users(id,email,password_hash,role,is_active,auth_source,preferences,created_at,updated_at) VALUES($1,$2,$3,$4,$5,'local','{}',now(),now()) RETURNING *").bind(Uuid::new_v4()).bind(email).bind(hash).bind(p.role).bind(p.is_active).fetch_one(&s.pool).await.map_err(|e|if e.as_database_error().is_some_and(|e|e.is_unique_violation()){ApiError::new(StatusCode::CONFLICT,"User email already exists")}else{db_error(e)})?;
     Ok((StatusCode::CREATED, Json(UserRead::from(user))).into_response())
 }
+async fn lock_and_fetch_user(tx: &mut sqlx::PgConnection, id: Uuid) -> Result<User, ApiError> {
+    sqlx::query("LOCK TABLE users IN EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    sqlx::query_as::<_, User>("SELECT * FROM users WHERE id=$1")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| ApiError::not_found("User not found"))
+}
+async fn ensure_not_last_active_admin(tx: &mut sqlx::PgConnection) -> Result<(), ApiError> {
+    let count = sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM users WHERE role='admin' AND is_active",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db_error)?;
+    if count <= 1 {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "Cannot remove the last active admin",
+        ));
+    }
+    Ok(())
+}
 async fn update(
     State(s): State<AppState>,
     _: Admin,
@@ -73,31 +100,11 @@ async fn update(
         auth::password(password)?;
     }
     let mut tx = s.pool.begin().await.map_err(db_error)?;
-    sqlx::query("LOCK TABLE users IN EXCLUSIVE MODE")
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
-    let u = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id=$1")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_error)?
-        .ok_or_else(|| ApiError::not_found("User not found"))?;
+    let u = lock_and_fetch_user(&mut tx, id).await?;
     let role = p.role.unwrap_or(u.role.clone());
     let active = p.is_active.unwrap_or(u.is_active);
     if u.role == UserRole::Admin && u.is_active && (role != UserRole::Admin || !active) {
-        let count = sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM users WHERE role='admin' AND is_active",
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db_error)?;
-        if count <= 1 {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                "Cannot remove the last active admin",
-            ));
-        }
+        ensure_not_last_active_admin(&mut tx).await?;
     }
     let hash = match p.password {
         Some(password) => hash_password(&password).map_err(ApiError::internal)?,
@@ -114,16 +121,7 @@ async fn delete(
     UserId(id): UserId,
 ) -> Result<Response, ApiError> {
     let mut tx = s.pool.begin().await.map_err(db_error)?;
-    sqlx::query("LOCK TABLE users IN EXCLUSIVE MODE")
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
-    let u = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id=$1")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_error)?
-        .ok_or_else(|| ApiError::not_found("User not found"))?;
+    let u = lock_and_fetch_user(&mut tx, id).await?;
     if id == current.id {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -131,18 +129,7 @@ async fn delete(
         ));
     }
     if u.role == UserRole::Admin && u.is_active {
-        let count = sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM users WHERE role='admin' AND is_active",
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db_error)?;
-        if count <= 1 {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                "Cannot remove the last active admin",
-            ));
-        }
+        ensure_not_last_active_admin(&mut tx).await?;
     }
     sqlx::query("DELETE FROM users WHERE id=$1")
         .bind(id)
