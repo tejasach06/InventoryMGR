@@ -1,25 +1,5 @@
 import { expect, Page, test } from '@playwright/test';
-
-const adminEmail = process.env.INVENTORYMGR_INITIAL_ADMIN_EMAIL ?? 'admin@example.local';
-const adminPassword = process.env.INVENTORYMGR_INITIAL_ADMIN_PASSWORD ?? 'change-me-before-use';
-
-async function loginAsAdmin(page: Page) {
-  await page.goto('/login');
-  const setupButton = page.getByRole('button', { name: 'Create admin account' });
-  const signInButton = page.getByRole('button', { name: 'Sign in', exact: true });
-  await expect(setupButton.or(signInButton)).toBeVisible();
-  if (await setupButton.isVisible()) {
-    await page.getByLabel('Email').fill(adminEmail);
-    await page.getByLabel('Password', { exact: true }).fill(adminPassword);
-    await page.getByLabel('Confirm password').fill(adminPassword);
-    await setupButton.click();
-  } else {
-    await page.getByLabel('Email').fill(adminEmail);
-    await page.getByLabel('Password').fill(adminPassword);
-    await signInButton.click();
-  }
-  await expect(page).toHaveURL(/\/inventory$/);
-}
+import { loginAsAdmin } from './auth';
 
 async function createVm(page: Page, name: string) {
   await page.getByRole('link', { name: 'New VM' }).click();

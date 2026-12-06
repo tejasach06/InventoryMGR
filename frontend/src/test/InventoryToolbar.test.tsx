@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -8,6 +8,7 @@ import { emptyFilterState } from '../components/filters/filterConfig';
 import type { ColumnConfig } from '../lib/columns';
 import type { Filters } from '../lib/inventoryFilters';
 import { vms as vmsApi } from '../api/vms';
+import { createTestQueryClient } from './utils';
 
 const columns: ColumnConfig[] = [
   { key: 'name', visible: true, order: 0 },
@@ -17,7 +18,7 @@ const columns: ColumnConfig[] = [
 function renderToolbar(filters: Filters = { ...emptyFilterState }) {
   const onApply = vi.fn();
   const onToggleColumn = vi.fn();
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = createTestQueryClient();
   render(
     <QueryClientProvider client={queryClient}>
       <InventoryToolbar

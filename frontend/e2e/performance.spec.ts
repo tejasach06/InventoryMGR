@@ -1,12 +1,11 @@
 import { expect, Page, Response, test } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
+import { ADMIN_EMAIL, ADMIN_PASSWORD, setupInitialAdmin, submitLogin } from './auth';
 
 const warmups = 3;
 const samples = 15;
 const routes = ['/dashboard', '/reports', '/inventory'] as const;
 
-const defaultAdminEmail = process.env.INVENTORYMGR_INITIAL_ADMIN_EMAIL ?? 'admin@example.local';
-const defaultAdminPassword = process.env.INVENTORYMGR_INITIAL_ADMIN_PASSWORD ?? 'change-me-before-use';
 const perfAdminEmail = 'perf-admin@example.com';
 const perfAdminPassword = 'correct horse battery staple';
 
@@ -18,9 +17,7 @@ type RouteResult = {
 };
 
 async function tryLogin(page: Page, email: string, password: string): Promise<boolean> {
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill(password);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await submitLogin(page, email, password);
   try {
     await expect(page).toHaveURL(/\/inventory$/, { timeout: 3000 });
     return true;
@@ -30,19 +27,11 @@ async function tryLogin(page: Page, email: string, password: string): Promise<bo
 }
 
 async function authenticateOnce(page: Page) {
-  await page.goto('/login');
-  const setupButton = page.getByRole('button', { name: 'Create admin account' });
-  const signInButton = page.getByRole('button', { name: 'Sign in', exact: true });
-  await expect(setupButton.or(signInButton)).toBeVisible();
-  if (await setupButton.isVisible()) {
-    await page.getByLabel('Email').fill(defaultAdminEmail);
-    await page.getByLabel('Password', { exact: true }).fill(defaultAdminPassword);
-    await page.getByLabel('Confirm password').fill(defaultAdminPassword);
-    await setupButton.click();
+  if (await setupInitialAdmin(page, ADMIN_EMAIL, ADMIN_PASSWORD)) {
     await expect(page).toHaveURL(/\/inventory$/);
     return;
   }
-  if (await tryLogin(page, defaultAdminEmail, defaultAdminPassword)) {
+  if (await tryLogin(page, ADMIN_EMAIL, ADMIN_PASSWORD)) {
     return;
   }
   await page.goto('/login');
