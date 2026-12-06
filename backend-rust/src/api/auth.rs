@@ -1,5 +1,5 @@
 use crate::{
-    api::deps::{header_cookie, revoke_user_sessions, user_generation, user_from_claims, ApiError, AppState, AuthUser, Csrf},
+    api::deps::{clear_auth_cookies, db_error, header_cookie, revoke_user_sessions, user_generation, user_from_claims, ApiError, AppState, AuthUser, Csrf},
     core::{
         ldap,
         security::{
@@ -113,13 +113,10 @@ async fn setup_status(
     let count = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users")
         .fetch_one(&state.pool)
         .await
-        .map_err(db)?;
+        .map_err(db_error)?;
     Ok(Json(SetupStatusResponse {
         setup_required: count == 0,
     }))
-}
-fn db(e: sqlx::Error) -> ApiError {
-    ApiError::internal(e.to_string())
 }
 async fn cookies(state: &AppState, user: &User, persist: bool, generation: Option<String>) -> Result<HeaderMap, ApiError> {
     let generation = match generation { Some(g) => g, None => user_generation(state, user.id).await? };
@@ -174,15 +171,15 @@ async fn setup_admin(
     rate(&state, peer(&headers), "setup", 3)?;
     let email = auth::email(&payload.email)?;
     auth::password(&payload.password)?;
-    let mut tx = state.pool.begin().await.map_err(db)?;
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
     sqlx::query("LOCK TABLE users IN EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await
-        .map_err(db)?;
+        .map_err(db_error)?;
     let count = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users")
         .fetch_one(&mut *tx)
         .await
-        .map_err(db)?;
+        .map_err(db_error)?;
     if count > 0 {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -190,8 +187,8 @@ async fn setup_admin(
         ));
     }
     let hash = hash_password(&payload.password).map_err(ApiError::internal)?;
-    let user=sqlx::query_as::<_,User>("INSERT INTO users(id,email,password_hash,role,is_active,auth_source,preferences,created_at,updated_at) VALUES($1,$2,$3,'admin',true,'local','{}',now(),now()) RETURNING *").bind(Uuid::new_v4()).bind(email).bind(hash).fetch_one(&mut *tx).await.map_err(db)?;
-    tx.commit().await.map_err(db)?;
+    let user=sqlx::query_as::<_,User>("INSERT INTO users(id,email,password_hash,role,is_active,auth_source,preferences,created_at,updated_at) VALUES($1,$2,$3,'admin',true,'local','{}',now(),now()) RETURNING *").bind(Uuid::new_v4()).bind(email).bind(hash).fetch_one(&mut *tx).await.map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
     Ok((
         StatusCode::CREATED,
         cookies(&state, &user, true, None).await?,
@@ -210,7 +207,7 @@ async fn login(
         .bind(&email)
         .fetch_optional(&state.pool)
         .await
-        .map_err(db)?;
+        .map_err(db_error)?;
     let user = match local {
         Some(u) if u.auth_source == "local" => {
             let verified = verify_password(&payload.password, &u.password_hash);
@@ -268,27 +265,8 @@ async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
 }
 async fn logout(State(state): State<AppState>, AuthUser(user): AuthUser, _csrf: Csrf) -> Result<Response, ApiError> {
     revoke_user_sessions(&state.pool, user.id).await?;
-    let secure = if state.settings.secure_cookies {
-        "; Secure"
-    } else {
-        ""
-    };
     let mut headers = HeaderMap::new();
-    for cookie in [
-        format!(
-            "{}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax{secure}",
-            state.settings.session_cookie_name
-        ),
-        format!(
-            "{}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax{secure}",
-            state.settings.csrf_cookie_name
-        ),
-        format!(
-            "inventorymgr_refresh=; Path=/api/auth/refresh; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict{secure}"
-        ),
-    ] {
-        headers.append(header::SET_COOKIE, HeaderValue::from_str(&cookie).unwrap());
-    }
+    clear_auth_cookies(&mut headers, &state.settings)?;
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
     Ok((StatusCode::NO_CONTENT, headers).into_response())
 }
