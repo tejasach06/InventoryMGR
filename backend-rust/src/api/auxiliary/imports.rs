@@ -279,10 +279,10 @@ fn plan_networks_and_mappings(vm: Option<&Value>, raw: &Value) -> NetworkMapping
         }
     }
 
-    let mut effective_ip_to_networks: HashMap<String, Vec<&str>> = HashMap::new();
+    let mut effective_ip_to_networks: HashMap<String, Vec<(&str, ())>> = HashMap::new();
     for (ip, role) in &effective_networks {
         let norm = crate::core::ip_utils::normalize_ip(ip).to_string();
-        effective_ip_to_networks.entry(norm).or_default().push(role.as_str());
+        effective_ip_to_networks.entry(norm).or_default().push((role.as_str(), ()));
     }
 
     let mut new_mapping_pairs = Vec::new();
@@ -299,35 +299,9 @@ fn plan_networks_and_mappings(vm: Option<&Value>, raw: &Value) -> NetworkMapping
             let pub_norm = crate::core::ip_utils::normalize_ip(pub_raw).to_string();
             let priv_norm = crate::core::ip_utils::normalize_ip(priv_raw).to_string();
 
-            let pub_roles = effective_ip_to_networks.get(&pub_norm);
-            match pub_roles {
-                None => {
-                    mapping_errors.push(error("ip_mappings", format!("Address '{pub_raw}' does not match any network entry on this VM")));
-                }
-                Some(roles) => {
-                    let matching: Vec<_> = roles.iter().filter(|r| **r == "public").collect();
-                    if matching.is_empty() {
-                        let actual = roles[0];
-                        mapping_errors.push(error("ip_mappings", format!("Network entry '{pub_raw}' has role '{actual}', expected 'public'")));
-                    } else if matching.len() > 1 {
-                        mapping_errors.push(error("ip_mappings", format!("Ambiguous public address '{pub_raw}'; multiple matching network entries found")));
-                    }
-                }
-            }
-
-            let priv_roles = effective_ip_to_networks.get(&priv_norm);
-            match priv_roles {
-                None => {
-                    mapping_errors.push(error("ip_mappings", format!("Address '{priv_raw}' does not match any network entry on this VM")));
-                }
-                Some(roles) => {
-                    let matching: Vec<_> = roles.iter().filter(|r| **r == "private").collect();
-                    if matching.is_empty() {
-                        let actual = roles[0];
-                        mapping_errors.push(error("ip_mappings", format!("Network entry '{priv_raw}' has role '{actual}', expected 'private'")));
-                    } else if matching.len() > 1 {
-                        mapping_errors.push(error("ip_mappings", format!("Ambiguous private address '{priv_raw}'; multiple matching network entries found")));
-                    }
+            for (norm, raw, role) in [(&pub_norm, pub_raw, "public"), (&priv_norm, priv_raw, "private")] {
+                if let Err(msg) = crate::api::inventory::service::resolve_ip_role(&effective_ip_to_networks, norm, raw, role, "Address") {
+                    mapping_errors.push(error("ip_mappings", msg));
                 }
             }
 
@@ -606,30 +580,10 @@ async fn attach_children(connection:&mut PgConnection,id:Uuid,raw:&Value,user:Uu
                 let pub_norm = crate::core::ip_utils::normalize_ip(&pub_ip).to_string();
                 let priv_norm = crate::core::ip_utils::normalize_ip(&priv_ip).to_string();
 
-                let pub_id = match ip_to_networks.get(&pub_norm) {
-                    None => return Err(ApiError::conflict(format!("Mapping endpoint '{pub_ip}' does not match any network entry on this VM"))),
-                    Some(entries) => {
-                        let matching: Vec<_> = entries.iter().filter(|(role, _)| *role == "public").collect();
-                        if matching.is_empty() {
-                            return Err(ApiError::conflict(format!("Network entry '{pub_ip}' has role '{}', expected 'public'", entries[0].0)));
-                        } else if matching.len() > 1 {
-                            return Err(ApiError::conflict(format!("Ambiguous public address '{pub_ip}'; multiple matching network entries found")));
-                        }
-                        matching[0].1
-                    }
-                };
-                let priv_id = match ip_to_networks.get(&priv_norm) {
-                    None => return Err(ApiError::conflict(format!("Mapping endpoint '{priv_ip}' does not match any network entry on this VM"))),
-                    Some(entries) => {
-                        let matching: Vec<_> = entries.iter().filter(|(role, _)| *role == "private").collect();
-                        if matching.is_empty() {
-                            return Err(ApiError::conflict(format!("Network entry '{priv_ip}' has role '{}', expected 'private'", entries[0].0)));
-                        } else if matching.len() > 1 {
-                            return Err(ApiError::conflict(format!("Ambiguous private address '{priv_ip}'; multiple matching network entries found")));
-                        }
-                        matching[0].1
-                    }
-                };
+                let pub_id = crate::api::inventory::service::resolve_ip_role(&ip_to_networks, &pub_norm, &pub_ip, "public", "Mapping endpoint")
+                    .map_err(ApiError::conflict)?;
+                let priv_id = crate::api::inventory::service::resolve_ip_role(&ip_to_networks, &priv_norm, &priv_ip, "private", "Mapping endpoint")
+                    .map_err(ApiError::conflict)?;
 
                 if seen.insert((pub_id, priv_id)) {
                     resolved_pairs.push((pub_id, priv_id));
