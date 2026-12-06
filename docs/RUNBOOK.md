@@ -81,7 +81,7 @@ Starting with schema revision `0027`, the foreign key constraint `audit_log_vm_i
 
 The native migrator in `backend-rust/src/db/mod.rs` executes the embedded revision chain in `backend-rust/migrations/0001_inventory_schema.sql` through SQLx.
 Startup uses a PostgreSQL advisory lock. Empty databases receive the full chain.
-Recognized historical Alembic revisions receive the remaining upgrades through head `0027`.
+Recognized historical Alembic revisions receive the remaining upgrades through head `0028`.
 Schema revision `0027` drops `audit_log_vm_id_fkey` to preserve audit records on VM deletion, and adds the `vm_deletion_receipts` table for idempotent retry tracking.
 
 `alembic_version.version_num` remains the revision ledger.
