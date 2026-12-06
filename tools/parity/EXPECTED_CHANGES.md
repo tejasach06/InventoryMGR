@@ -116,3 +116,16 @@ This section documents the reviewed contract differences and baseline updates fo
 - All 89 OpenAPI operations remain covered.
 - All HTTP status codes, security headers, and cookie behavior remain identical.
 - Migrations (`0026`) preserve all historical rows across empty and upgrade boundaries.
+
+---
+
+## 6. Schema Cleanup Migration (ledger head `0029`)
+
+This section documents the approved schema cleanup applied in migration `0029` (`0029_drop_redundant_users_email_index_and_dropdown_timestamps.sql`).
+
+### `tools/parity/migration_catalog.json` & `tools/parity/migration_head.txt`
+- **Migration Head**: Advanced from `0028` to `0029`.
+- **Added Index (from `0028`)**: `ix_vm_networks_ip_address_role` on `public.vm_networks (ip_address, role)` (added by migration `0028` but previously omitted from `migration_catalog.json`).
+- **Removed Index**: `ix_users_email` on `public.users (email)` (redundant with `users_email_key` backing `UNIQUE (email)`).
+- **Removed Columns**: `dropdown_options.created_at` and `dropdown_options.updated_at` (never read or written by live application code; `dropdown_options.family` retains `ordinal_position: 6` in PostgreSQL `information_schema.columns`).
+- **Preserved**: All historical migrations (`0001`..`0028`), `historical_initial.sql`, and all existing rows across empty and historical upgrade paths.
