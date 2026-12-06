@@ -167,19 +167,18 @@ fn normalize(raw: &Value) -> (Option<Value>,Vec<Value>) {
     if !vh_raw.trim().is_empty(){
         let trimmed=vh_raw.trim();
         let json_arr=if trimmed.starts_with('[')&&trimmed.ends_with(']'){serde_json::from_str::<Vec<Value>>(trimmed).ok()}else{None};
-        if let Some(arr)=json_arr{
-            if arr.len()>VIRTUAL_HOST_MAX_COUNT{errors.push(error("virtual_hosts",format!("must have at most {VIRTUAL_HOST_MAX_COUNT} entries")));}
-            else if arr.iter().any(|v|!v.is_string()){errors.push(error("virtual_hosts","every JSON entry must be a string"));}
-            else{
-                let mut out=Vec::new();let mut seen=HashSet::new();
-                for s in arr.iter().filter_map(Value::as_str){let t=s.trim();if !t.is_empty()&&seen.insert(t.to_lowercase()){out.push(t.to_string());}}
-                if out.iter().any(|s|s.chars().count()>VIRTUAL_HOST_MAX_LEN){errors.push(error("virtual_hosts",format!("each entry must be at most {VIRTUAL_HOST_MAX_LEN} characters")));}
-                else{normalized.insert("virtual_hosts".into(),json!(out));}
-            }
+        let candidates:Option<Vec<String>>=if let Some(arr)=json_arr{
+            if arr.len()>VIRTUAL_HOST_MAX_COUNT{errors.push(error("virtual_hosts",format!("must have at most {VIRTUAL_HOST_MAX_COUNT} entries")));None}
+            else if arr.iter().any(|v|!v.is_string()){errors.push(error("virtual_hosts","every JSON entry must be a string"));None}
+            else{Some(arr.iter().filter_map(Value::as_str).map(|s|s.trim().to_string()).filter(|s|!s.is_empty()).collect())}
         }else{
+            let mut list:Vec<String>=parts(trimmed).map(str::to_string).collect();
+            if list.is_empty(){list.push(trimmed.to_string());}
+            Some(list)
+        };
+        if let Some(items)=candidates{
             let mut out=Vec::new();let mut seen=HashSet::new();
-            for part in parts(trimmed){if seen.insert(part.to_lowercase()){out.push(part.to_string());}}
-            if out.is_empty(){out.push(trimmed.to_string());}
+            for item in items{if seen.insert(item.to_lowercase()){out.push(item);}}
             if out.len()>VIRTUAL_HOST_MAX_COUNT{errors.push(error("virtual_hosts",format!("must have at most {VIRTUAL_HOST_MAX_COUNT} entries")));}
             else if out.iter().any(|s|s.chars().count()>VIRTUAL_HOST_MAX_LEN){errors.push(error("virtual_hosts",format!("each entry must be at most {VIRTUAL_HOST_MAX_LEN} characters")));}
             else{normalized.insert("virtual_hosts".into(),json!(out));}
