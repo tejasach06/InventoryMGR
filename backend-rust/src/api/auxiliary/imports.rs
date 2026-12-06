@@ -126,35 +126,20 @@ fn validate_staged_status(rows:&[Value])->Result<(),ApiError>{
 }
 fn validate_staged_mappings(rows: &[Value]) -> Result<(), ApiError> {
     let mut total_batch_mappings = 0usize;
+    let stale = || ApiError::new(StatusCode::CONFLICT, "Import preview is stale or invalid: please preview again");
     for row in rows {
         let raw_val = text(&row["raw"], "ip_mappings");
         if raw_val.trim().is_empty() {
             continue;
         }
-        let raw_parts: Vec<&str> = parts(raw_val).collect();
-        if raw_parts.len() > MAX_MAPPINGS_PER_VM {
-            return Err(ApiError::new(StatusCode::CONFLICT, "Import preview is stale or invalid: please preview again"));
+        let mut errs = Vec::new();
+        parse_ip_mappings(&row["raw"], &mut errs);
+        if !errs.is_empty() {
+            return Err(stale());
         }
-        total_batch_mappings += raw_parts.len();
+        total_batch_mappings += parts(raw_val).count();
         if total_batch_mappings > MAX_CSV_BATCH_MAPPINGS {
-            return Err(ApiError::new(StatusCode::CONFLICT, "Import preview is stale or invalid: please preview again"));
-        }
-        for part in raw_parts {
-            let pieces: Vec<&str> = part.split('>').collect();
-            if pieces.len() != 2 {
-                return Err(ApiError::new(StatusCode::CONFLICT, "Import preview is stale or invalid: please preview again"));
-            }
-            let pub_part = pieces[0].trim();
-            let priv_part = pieces[1].trim();
-            if pub_part.is_empty() || priv_part.is_empty() || pub_part.contains(':') || priv_part.contains(':') {
-                return Err(ApiError::new(StatusCode::CONFLICT, "Import preview is stale or invalid: please preview again"));
-            }
-            if pub_part.chars().count() > MAX_ENDPOINT_LENGTH || priv_part.chars().count() > MAX_ENDPOINT_LENGTH {
-                return Err(ApiError::new(StatusCode::CONFLICT, "Import preview is stale or invalid: please preview again"));
-            }
-            if crate::core::ip_utils::parse_ipv4_endpoint(pub_part).is_err() || crate::core::ip_utils::parse_ipv4_endpoint(priv_part).is_err() {
-                return Err(ApiError::new(StatusCode::CONFLICT, "Import preview is stale or invalid: please preview again"));
-            }
+            return Err(stale());
         }
     }
     Ok(())
