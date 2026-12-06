@@ -62,8 +62,8 @@ just web-dev        # Next.js development server on :3000
 5. **CSV import is the sole VM importer.** Disks format:
    `name:size[:storage_name[:storage_type]]`. Proxmox identity match requires
    both `external_id`/`vmid` AND `name`.
-6. **Alerts** are synchronous SQL predicates; `EXCLUDED_TAGS` (`template`,
-   `backup`) filtering is case-insensitive.
+6. **Alerts** are synchronous SQL predicates; the `INVENTORY` predicate in
+   `inventory_alerts.rs` excludes `template`/`backup` tags case-insensitively.
 7. **Admin endpoints** (`/api/settings/ldap`, `/api/settings/app`) require
    `AdminUser`; a plain viewer gets 403 — test both roles when touching them.
    LDAP bind credentials remain encrypted at rest by the Rust backend.
