@@ -248,8 +248,6 @@ pub fn run(binary: &Path, output: &Path) -> Result<()> {
         ("PG_BIN_DIR".into(), pg_bin.to_string_lossy().into_owned()),
         ("PARITY_PG_CONTAINER".into(), container.name.clone()),
         ("PARITY_PG_URL".into(), "postgresql://postgres@127.0.0.1:5432/parity_restore".into()),
-        ("PARITY_RESTORE_ENTERED".into(), restore_entered.to_string_lossy().into_owned()),
-        ("PARITY_RESTORE_RELEASE".into(), release.to_string_lossy().into_owned()),
     ]);
     let log = File::create(output.join("backend.log"))?;
     cleanup.process = Some(spawn_backend(&binary, &environment, &log, http_port)?);
