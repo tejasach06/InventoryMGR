@@ -261,6 +261,18 @@ failure, not permission to delete.
 | Unit not generated | Read `quadlet-generator.log` and user manager diagnostics. |
 | Cleanup fails | Inspect `ownership.tsv` and recorded IDs; leave pre-existing resources untouched. |
 
+## Post-quantum TLS
+
+The backend offers hybrid `X25519MLKEM768` first on its outbound TLS links (LDAP and PostgreSQL) through aws-lc-rs, and falls back to X25519 against servers without it. See `docs/adr/0001-hybrid-ml-kem-aws-lc-rs.md`. A unit test (`core::tls`) fails if the group stops being preferred, and `just verify` fails if `ring` returns to the dependency tree.
+
+Browser-to-proxy traffic is not terminated by InventoryMGR, so enable the group on your reverse proxy. It needs OpenSSL 3.5 or newer, or a TLS library with ML-KEM:
+
+- nginx (OpenSSL 3.5+): `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;` and `ssl_protocols TLSv1.3;`.
+- Caddy 2.10+ and Go 1.24+ based proxies offer `X25519MLKEM768` by default.
+- Browsers with hybrid support (current Chrome, Edge, Firefox, Safari) offer it; others fall back to X25519.
+
+Check the negotiated group with `openssl s_client -connect proxy.example:443 -groups X25519MLKEM768 </dev/null 2>&1 | grep -i 'negotiated\|temp key'` (OpenSSL 3.5+ client).
+
 ## Dependency policy
 
 Use the previous stable minor line's latest patch where it remains safe and compatible. Keep an already-newer safe line rather than downgrading solely to satisfy that rule. Security fixes and runtime/API compatibility take precedence.

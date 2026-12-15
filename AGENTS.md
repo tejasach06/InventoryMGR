@@ -57,7 +57,7 @@ just web-dev        # Next.js development server on :3000
    these with `git add -f <specific file>` — never `-f <directory>` (drags in
    `__pycache__`/build junk).
 4. **`docs/*` is ignored except an allowlist**: `RUNBOOK.md`, `API.md`,
-   `ALERTS.md`, `PODMAN_QUADLET.md`. A new doc file there needs `.gitignore`
+   `ALERTS.md`, `PODMAN_QUADLET.md`, plus `agents/` and `adr/`. A new doc file there needs `.gitignore`
    updated first, or belongs elsewhere.
 5. **CSV import is the sole VM importer.** Disks format:
    `name:size[:storage_name[:storage_type]]`. Proxmox identity match requires

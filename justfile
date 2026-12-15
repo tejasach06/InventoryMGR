@@ -147,6 +147,8 @@ verify:
 	export CARGO_TARGET_DIR="$repo_root/backend-rust/target"
 	cd backend-rust
 	cargo build --locked
+	# aws-lc-rs is the only TLS crypto provider; any output here means ring is back in the tree
+	if [ -n "$(cargo tree --locked --target all -i ring 2>/dev/null)" ]; then echo "ring is in the dependency tree" >&2; exit 1; fi
 	cargo test --locked -- --include-ignored --test-threads=1
 	cd ../frontend
 	pnpm run lint
