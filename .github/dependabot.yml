@@ -17,3 +17,19 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+
+  - package-ecosystem: "docker"
+    directories:
+      - "/backend-rust"
+      - "/frontend"
+      - "/postgres"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    # Major base-image bumps (e.g. postgres 17 -> 18 needs a data upgrade) stay manual.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      docker-base-images:
+        patterns: ["*"]
