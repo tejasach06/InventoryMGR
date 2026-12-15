@@ -35,12 +35,14 @@ env:
 	else
 	    umask 077
 	    jwt_secret="$(openssl rand -hex 32)"
+	    encryption_key="$(openssl rand -base64 32)"
 	    postgres_password="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 	    sed \
 	        -e "s|^JWT_SECRET=.*|JWT_SECRET=${jwt_secret}|" \
+	        -e "s|^ENCRYPTION_KEY=.*|ENCRYPTION_KEY=${encryption_key}|" \
 	        -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${postgres_password}|" \
 	        .env.example > .env
-	    echo "wrote .env with generated JWT_SECRET and POSTGRES_PASSWORD"
+	    echo "wrote .env with generated JWT_SECRET, ENCRYPTION_KEY and POSTGRES_PASSWORD"
 	fi
 
 build-prod:
@@ -59,6 +61,12 @@ quadlet-secrets:
 	else
 		openssl rand -hex 32 | podman secret create inventorymgr-jwt-secret - >/dev/null
 		echo "created inventorymgr-jwt-secret"
+	fi
+	if secret_exists inventorymgr-encryption-key; then
+		echo "inventorymgr-encryption-key exists — leaving it alone"
+	else
+		openssl rand -base64 32 | tr -d '\n' | podman secret create inventorymgr-encryption-key - >/dev/null
+		echo "created inventorymgr-encryption-key"
 	fi
 	pg_exists=0
 	dburl_exists=0

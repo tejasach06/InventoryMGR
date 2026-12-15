@@ -38,6 +38,7 @@ services:
       APP_ENV: ${APP_ENV:-production}
       DATABASE_URL: postgresql://${APP_DB_USER:-inventorymgr_app}:${APP_DB_PASSWORD:-${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}}@db:5432/${POSTGRES_DB:-inventorymgr}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in .env (just env generates it)}
       BACKUP_DIR: /var/lib/inventorymgr/backups
       SESSION_COOKIE_NAME: ${SESSION_COOKIE_NAME:-inventorymgr_session}
       CSRF_COOKIE_NAME: ${CSRF_COOKIE_NAME:-inventorymgr_csrf}

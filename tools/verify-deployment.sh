@@ -50,7 +50,7 @@ fixed_preflight() {
         ! podman network exists "$name" || fail "Network $name already exists"
     done
     ! podman volume exists inventorymgr-pgdata || fail 'Volume inventorymgr-pgdata already exists'
-    for name in inventorymgr-jwt-secret inventorymgr-postgres-password inventorymgr-database-url; do
+    for name in inventorymgr-jwt-secret inventorymgr-encryption-key inventorymgr-postgres-password inventorymgr-database-url; do
         ! podman secret exists "$name" || fail "Secret already exists: $name"
     done
     for name in localhost/inventorymgr-postgres:latest localhost/inventorymgr-backend:latest localhost/inventorymgr-frontend:latest; do
@@ -338,17 +338,17 @@ run_compose() {
     phase compose 'Starting transferred images with a private Compose project'
     CURRENT=compose
     mkdir "$WORK/backups"
-    local password jwt
+    local password jwt enc
     ports=()
     while (( ${#ports[@]} < 3 )); do
         local candidate=$((20000 + RANDOM % 40000))
         [[ " ${ports[*]} " == *" $candidate "* ]] || [[ -n $(ss -Htln "sport = :$candidate") ]] || ports+=("$candidate")
     done
-    password=$(openssl rand -hex 32); jwt=$(openssl rand -hex 32)
-    printf '%s\n%s\n' "$password" "$jwt" > "$WORK/credentials"
+    password=$(openssl rand -hex 32); jwt=$(openssl rand -hex 32); enc=$(openssl rand -base64 32)
+    printf '%s\n%s\n%s\n' "$password" "$jwt" "$enc" > "$WORK/credentials"
     printf '%s\n' "${ports[@]}" > "$WORK/ports"
     # compose.yml holds JSON (valid YAML) so jq can rewrite it without a YAML library on the worker.
-    jq --arg run "$RUN" --arg password "$password" --arg jwt "$jwt" --arg work "$WORK" \
+    jq --arg run "$RUN" --arg password "$password" --arg jwt "$jwt" --arg enc "$enc" --arg work "$WORK" \
         --arg db_tag "$DB_TAG" --arg backend_tag "$BACKEND_TAG" --arg frontend_tag "$COMPOSE_TAG" \
         --argjson ports "$(printf '%s\n' "${ports[@]}" | jq -sc .)" '
         $run as $r
@@ -366,7 +366,7 @@ run_compose() {
         | .services.db.environment = {POSTGRES_USER: "inventorymgr", POSTGRES_DB: "inventorymgr", POSTGRES_PASSWORD: $password}
         | .services.db.healthcheck.test = ["CMD-SHELL", "pg_isready -U inventorymgr"]
         | .services.backend.userns_mode = "keep-id:uid=1000,gid=1000"
-        | .services.backend.environment = {APP_ENV: "development", DATABASE_URL: "postgresql://inventorymgr_app:\($password)@db:5432/inventorymgr", JWT_SECRET: $jwt, BACKUP_DIR: "/var/lib/inventorymgr/backups", SESSION_COOKIE_NAME: "imgr_\($r)", CSRF_COOKIE_NAME: "csrf_\($r)"}
+        | .services.backend.environment = {APP_ENV: "development", DATABASE_URL: "postgresql://inventorymgr_app:\($password)@db:5432/inventorymgr", JWT_SECRET: $jwt, ENCRYPTION_KEY: $enc, BACKUP_DIR: "/var/lib/inventorymgr/backups", SESSION_COOKIE_NAME: "imgr_\($r)", CSRF_COOKIE_NAME: "csrf_\($r)"}
         | .services.backend.volumes = ["\($work)/backups:/var/lib/inventorymgr/backups:z"]
         | .services.frontend.environment = {INVENTORYMGR_API_URL: "http://backend:8000", CSRF_COOKIE_NAME: "csrf_\($r)"}
         | .volumes.pgdata = {labels: {"inventorymgr.verification.run": $r}}
@@ -413,10 +413,11 @@ run_quadlet() {
     phase quadlet-preflight 'Checking fixed Quadlet resources again'
     fixed_preflight
     CURRENT=quadlet; DB=inventorymgr-db; API=inventorymgr-backend; WEB=inventorymgr-frontend; API_PORT=8000; WEB_PORT=3000
-    local password jwt name path sum id generator
-    password=$(openssl rand -hex 32); jwt=$(openssl rand -hex 32)
-    SECRETS=("$password" "$jwt")
+    local password jwt enc name path sum id generator
+    password=$(openssl rand -hex 32); jwt=$(openssl rand -hex 32); enc=$(openssl rand -base64 32)
+    SECRETS=("$password" "$jwt" "$enc")
     create_secret inventorymgr-jwt-secret "$jwt"
+    create_secret inventorymgr-encryption-key "$enc"
     create_secret inventorymgr-postgres-password "$password"
     create_secret inventorymgr-database-url "postgresql://inventorymgr_app:$password@inventorymgr-db:5432/inventorymgr"
     record intent-directory "$HOME/inventorymgr-backups"

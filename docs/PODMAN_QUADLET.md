@@ -15,13 +15,13 @@ systemd-managed Podman containers (rootless). Unit files live in `quadlet/`.
 | `inventorymgr-frontend.container` | Next.js frontend; depends on `inventorymgr-backend.service`. |
 
 The database consumes `inventorymgr-postgres-password`. The backend consumes
-`inventorymgr-jwt-secret` and `inventorymgr-database-url` as environment secrets.
+`inventorymgr-jwt-secret`, `inventorymgr-encryption-key` (the AES-256-GCM key for stored secrets) and `inventorymgr-database-url` as environment secrets.
 The frontend has no `Secret=` directives.
 
 ## First-time setup
 
 ```
-just quadlet-secrets    # creates inventorymgr-jwt-secret, -postgres-password,
+just quadlet-secrets    # creates inventorymgr-jwt-secret, -encryption-key, -postgres-password,
                          # -database-url Podman secrets (idempotent)
 just build-prod          # builds postgres, backend, then frontend
 ```
@@ -57,7 +57,7 @@ automatically on `daemon-reload`.
 Podman secrets are immutable once created. To rotate:
 
 ```
-podman secret rm inventorymgr-jwt-secret
+podman secret rm inventorymgr-jwt-secret   # or inventorymgr-encryption-key (re-enter the LDAP bind password afterwards)
 just quadlet-secrets
 systemctl --user restart inventorymgr-backend.service
 ```
