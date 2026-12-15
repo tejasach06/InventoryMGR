@@ -43,6 +43,6 @@ All via `just` (see `justfile`):
 ## Workflow
 
 - Reuse existing helpers and patterns; no speculative abstractions.
-- Release: deploy a PR to Aspire for verification and the user's browser check, with a security audit before merge. Never merge to `main` without a separate explicit instruction.
+- Release: deploy a PR on the local Podman stack (`just up`) for verification and the user's browser check, with a security audit before merge. Aspire is decommissioned. Never merge to `main` without a separate explicit instruction.
 - Graphify: query an existing graph first for code relationships, then verify against source (see `.claude/CLAUDE.md`).
 - Issues use GitHub Issues via `gh`. Domain docs: `GLOSSARY.md`, `docs/adr/`.
