@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Manual VM/storage/hardware inventory tracker. Postgres backend, no hypervisor connection: all data is user-entered or CSV-imported.
 
-- Backend: Rust + Axum 0.8 + SQLx 0.9 + PostgreSQL 17 (`backend-rust/`). The regression harness `tools/parity/` is also Rust.
+- Backend: Rust + Axum 0.8 + SQLx 0.9 + PostgreSQL 18 (`backend-rust/`). The regression harness `tools/parity/` is also Rust.
 - Frontend: Next.js 16 (App Router) + React 19 + TanStack Query + Tailwind 4, pnpm on Node 24 (`frontend/`).
 - Deploy: Podman rootless Compose (`docker-compose.yml`, `./deploy.sh` on `main`) or Quadlet units (`quadlet/`).
 

@@ -89,6 +89,36 @@ There is no `_sqlx_migrations` ledger.
 Unknown revisions and nonempty unversioned schemas fail startup.
 PostgreSQL 16-to-17 upgrades use `tools/migrate-postgres-16-to-17.sh --confirm` during an explicit maintenance window. The script stops and masks application writers before copying the stopped PostgreSQL 16 volume, validates the PostgreSQL 17 candidate in isolation, and compares database and table row counts before promotion. It retains both the immutable PostgreSQL 16 snapshot and the PostgreSQL 17 volume. Before promotion, rollback restores the PostgreSQL 16 Quadlet configuration; after promotion, rollback requires stopping writers and deliberately selecting the retained PostgreSQL 16 snapshot. Review the script's private evidence directory before deleting either volume. Run `just build-prod` first; the script uses `localhost/inventorymgr-postgres:latest`. Its `inventorymgr-db.container.d/99-pg17-migration.conf` drop-in pins `Image=` to an image ID and overrides the base unit, so hosts migrated earlier keep the previous PostgreSQL image until that line is changed to `localhost/inventorymgr-postgres:latest` in a maintenance window.
 
+### PostgreSQL 17-to-18 upgrade
+
+The bundled image is PostgreSQL 18 (needed for the post-quantum `ssl_groups` setting). PostgreSQL 18 refuses to start on a PostgreSQL 17 data directory (`database files are incompatible with server`), so an existing volume must be converted with `tools/migrate-postgres-17-to-18.sh`. The script is for rootless Quadlet hosts. The image keeps `PGDATA=/var/lib/postgresql/data`, so mounts are unchanged and an old volume fails loudly instead of being silently re-initialised.
+
+What it does, in order:
+
+1. With `--confirm` only, it stops and runtime-masks the application writers and stops the database. Without `--confirm` it prints its usage and exits with status 2 before doing anything.
+2. It copies the stopped PostgreSQL 17 volume (mounted read-only) into a snapshot volume and starts PostgreSQL 17 on the snapshot with no network.
+3. It records every database's per-table row counts and the `alembic_version` head, then writes a `pg_dumpall` backup.
+4. Backup gate: the dump must be non-empty, end with the `pg_dumpall` completion trailer, name every database and match its recorded SHA-256. Any failure stops the run before the database configuration is touched.
+5. It restores the dump into a new PostgreSQL 18 volume (`inventorymgr-pgdata-pg18`) with SQL errors fatal, then compares database list, row counts and `alembic_version` head against step 3. It stops that PostgreSQL 18 cleanly, reopens the volume and compares again.
+6. Only then it points the database Quadlet at the new image and volume through the drop-in `inventorymgr-db.container.d/99-pg18-migration.conf` (it sorts after the 16-to-17 `99-pg17-migration.conf`, whose `Volume=` it resets), confirms the server reports PostgreSQL 18, and resumes the writers that were active before.
+
+Procedure:
+
+1. Rehearse on a throwaway volume. It must carry the `inventorymgr.migration-dry-run=1` label, which the script requires; it only reads that volume and removes everything else it creates:
+   `podman volume create --label inventorymgr.migration-dry-run=1 rehearsal-pg17`, start the PostgreSQL 17 image on it, load a copy of your data (or a seeded schema), stop and remove that container, then run `tools/migrate-postgres-17-to-18.sh --dry-run rehearsal-pg17`. A pass ends with `DRY RUN PASSED` and the matching counts.
+2. Take a fresh application backup (see Backups), then run `just build-prod`. The running database keeps its PostgreSQL 17 image; the script pins that image for recovery before it stops anything.
+3. In a maintenance window, as the Quadlet owner: `tools/migrate-postgres-17-to-18.sh --confirm`.
+4. Check the application, then review the private evidence directory it prints (`~/inventorymgr-pg-migration-*`): `inventorymgr-full.sql` (the backup, mode 0600), its `.sha256`, the `source.*`, `target.*` and `reopen.*` count manifests and the logs. Keep it, the PostgreSQL 17 volume and the drop-in until you have reviewed them. The script never deletes either volume.
+
+Rollback:
+
+- **Script failed or was interrupted before the cutover:** it restores the PostgreSQL 17 configuration, restarts the database and resumes the writers by itself. Nothing was changed on the PostgreSQL 17 volume. Read the evidence directory's logs, fix the cause and rerun.
+- **After `SUCCESS`, nothing new worth keeping:** stop `inventorymgr-frontend`, `inventorymgr-backend` and `inventorymgr-db` (`systemctl --user stop`). Copy `pg17-recovery.conf` from the evidence directory over `~/.config/containers/systemd/inventorymgr-db.container.d/99-pg18-migration.conf`, then `systemctl --user daemon-reload` and start the database, then the other two services. This selects the retained PostgreSQL 17 image and volume and discards writes made after the cutover. `RECOVERY.txt` in the same directory repeats the steps.
+- **Restore from the backup:** if the PostgreSQL 17 volume or image is gone, verify `sha256sum -c inventorymgr-full.sql.sha256`, create a fresh volume, start a PostgreSQL 17 (or 18) container on it with a throwaway `POSTGRES_USER` other than `inventorymgr`, and load the dump with `psql -v ON_ERROR_STOP=1 -U <that user> -d postgres -f inventorymgr-full.sql`. Point the Quadlet drop-in at that volume and image as above.
+- **Writes were accepted on PostgreSQL 18 and you still want to go back:** stop the writers first and reconcile the new data by hand; the script deliberately never rolls back automatically after writers resume.
+
+Compose installs are not covered by the script. A PostgreSQL 18 image on the old `pgdata` volume will not start, so back up with `pg_dumpall` from the running PostgreSQL 17 container, bring the stack down, start the new image on a new volume, load the dump and compare row counts as in step 5 before switching the stack to it.
+
 ## CSV import
 
 The CSV importer is the sole bulk VM importer.
@@ -231,7 +261,7 @@ and HTTP requests have five-second limits. Diagnostic commands have 15-second
 limits and retain at most 100 lines / 5 MiB per stream. Build logs are retained
 separately. Secrets are generated per run and redacted from diagnostic output.
 
-Checks include PostgreSQL revision `0028`, PostgreSQL 17 clients, application UID
+Checks include PostgreSQL revision `0028`, PostgreSQL 18 clients, application UID
 1000, actual running image IDs, direct health, frontend availability, API routing
 through the frontend, and 60 seconds of healthy service state without unexpected
 restarts. Compose also restarts against the same database volume. Quadlet starts

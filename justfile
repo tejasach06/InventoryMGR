@@ -95,8 +95,8 @@ native-prereqs:
 	#!/usr/bin/env bash
 	set -euo pipefail
 	for tool in pg_dump pg_restore; do
-	    command -v "$tool" >/dev/null || { echo "Install PostgreSQL 17 clients for native backups, or use just up" >&2; exit 1; }
-	    "$tool" --version | grep -Eq ' \(PostgreSQL\) 17\.' || { echo "$tool must be PostgreSQL 17" >&2; exit 1; }
+	    command -v "$tool" >/dev/null || { echo "Install PostgreSQL 18 clients for native backups, or use just up" >&2; exit 1; }
+	    "$tool" --version | grep -Eq ' \(PostgreSQL\) 18\.' || { echo "$tool must be PostgreSQL 18" >&2; exit 1; }
 	done
 
 up-local: native-prereqs env db-up
