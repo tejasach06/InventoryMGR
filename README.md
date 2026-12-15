@@ -50,7 +50,7 @@ Then open:
 
 ```
 just setup      # frozen frontend, parity harness, and Rust dependencies
-just env        # generate .env
+just env        # generate .env and certs/ (private CA + database certificate)
 just up-local   # local backend and frontend (needs PostgreSQL 18 clients)
 just api-dev    # API on :8000
 just web-dev    # web app on :3000

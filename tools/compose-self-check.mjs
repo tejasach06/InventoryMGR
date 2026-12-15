@@ -13,7 +13,7 @@ const original = JSON.parse(converted.stdout);
 assert.equal(original.services.db.environment.POSTGRES_PASSWORD, "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}");
 const worker = readFileSync(new URL("tools/verify-deployment.sh", root), "utf8");
 // Exercise the worker's real filter without sourcing its deployment entry point.
-const filter = worker.match(/jq --arg run[\s\S]*?--argjson ports[^\n]* '\r?\n([\s\S]*?)\r?\n    ' "\$WORK\/docker-compose\.json"/);
+const filter = worker.match(/jq --arg run[\s\S]*?--argjson ports[^\n]* '\r?\n([\s\S]*?)\r?\n    ' < "\$WORK\/docker-compose\.json"/);
 assert.ok(filter, "Worker jq transform not found");
 
 const run = "self-check";
@@ -52,15 +52,18 @@ for (const stale of [false, true]) {
   backend.image = backendTag;
   backend.userns_mode = "keep-id:uid=1000,gid=1000";
   backend.environment = {
-    APP_ENV: "development", DATABASE_URL: `postgresql://inventorymgr_app:${password}@db:5432/inventorymgr`,
+    APP_ENV: "development", DATABASE_URL: `postgresql://inventorymgr_app:${password}@db:5432/inventorymgr?sslmode=verify-full&sslrootcert=/run/secrets/db_ca`,
     JWT_SECRET: jwt, BACKUP_DIR: "/var/lib/inventorymgr/backups",
     SESSION_COOKIE_NAME: `imgr_${run}`, CSRF_COOKIE_NAME: `csrf_${run}`,
   };
   backend.volumes = [`${work}/backups:/var/lib/inventorymgr/backups:z`];
   frontend.image = frontendTag;
   frontend.environment = { INVENTORYMGR_API_URL: "http://backend:8000", CSRF_COOKIE_NAME: `csrf_${run}` };
+  for (const [secret, file] of [["db_ca", "ca.crt"], ["db_server_crt", "server.crt"], ["db_server_key", "server.key"]]) expected.secrets[secret].file = `${work}/certs/${file}`;
   expected.volumes.pgdata = { labels };
-  expected.networks = { frontend_net: { labels }, backend_net: { internal: true, labels } };
+  // backend_net is internal, so the host-side TLS probe reaches the published database port through probe_net.
+  db.networks = ["backend_net", "probe_net"];
+  expected.networks = { frontend_net: { labels }, backend_net: { internal: true, labels }, probe_net: { labels } };
 
   const transformed = spawnSync("jq", [
     "--arg", "run", run, "--arg", "password", password, "--arg", "jwt", jwt,
