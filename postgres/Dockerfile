@@ -1,4 +1,4 @@
-# Official PostgreSQL 17 image with gosu rebuilt from its pinned 1.20 release
+# Official PostgreSQL 18 image with gosu rebuilt from its pinned 1.20 release
 # commit using a supported Go toolchain. Older bases shipped gosu 1.19 with
 # moby/sys/user 0.1.0 (GO-2026-6686); upstream 1.20 fixes that module but is
 # still built with Go 1.24.6 (as the current base ships it), so it is rebuilt
@@ -22,7 +22,7 @@ RUN git init -q . \
     && /gosu --version \
     && /gosu nobody id
 
-FROM docker.io/library/postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+FROM docker.io/library/postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
 RUN apk add --no-cache \
     'libxml2>=2.13.9-r5' \
     'libcrypto3>=3.5.9-r1' \
@@ -30,6 +30,11 @@ RUN apk add --no-cache \
     'busybox>=1.37.0-r32' \
     'busybox-binsh>=1.37.0-r32' \
     'ssl_client>=1.37.0-r32'
+# PostgreSQL 18 images default PGDATA to /var/lib/postgresql/18/docker and refuse to
+# start when data sits at the older mount path. Pinning the old path keeps every
+# existing volume mount and layout; a PostgreSQL 17 volume is then refused by the
+# server until tools/migrate-postgres-17-to-18.sh has converted it.
+ENV PGDATA=/var/lib/postgresql/data
 COPY --from=gosu /gosu /usr/local/bin/gosu
 ENV GOSU_VERSION=1.20
 COPY init/ /docker-entrypoint-initdb.d/
