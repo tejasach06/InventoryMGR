@@ -28,19 +28,35 @@ fn parse_date(value: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(value,"%Y-%m-%d").or_else(|_|NaiveDate::parse_from_str(value,"%Y%m%d")).or_else(|_|NaiveDate::parse_from_str(value,"%G-W%V-%u")).ok()
 }
 #[derive(Clone,Debug)]
-struct Disk { name:String,size:i64,storage_name:Option<String>,storage_type:Option<String> }
+struct Disk { name:String,size:i32,storage_name:Option<String>,storage_type:Option<String> }
 fn disks(raw: &Value,errors: &mut Vec<Value>) -> Vec<Disk> {
     let mut result=Vec::new();
     let mut seen=HashSet::new();
     for part in parts(text(raw,"disks")) {
         let fields:Vec<_>=part.split(':').map(str::trim).collect();
-        let size=fields.get(1).filter(|s|!s.is_empty() && s.bytes().all(|c|c.is_ascii_digit())).and_then(|s|s.parse::<i64>().ok());
-        if !(2..=4).contains(&fields.len()) || fields[0].is_empty() || size.is_none() {
+        let Some(raw_size)=fields.get(1).filter(|s|!s.is_empty() && s.bytes().all(|c|c.is_ascii_digit())) else {
             errors.push(error("disks","must be name:size[:storage_name[:storage_type]] separated by ;")); return Vec::new();
+        };
+        if !(2..=4).contains(&fields.len()) || fields[0].is_empty() {
+            errors.push(error("disks","must be name:size[:storage_name[:storage_type]] separated by ;")); return Vec::new();
+        }
+        let Ok(size)=raw_size.parse::<i32>() else {
+            errors.push(error("disks","disk size is outside the database integer range")); return Vec::new();
+        };
+        if fields[0].chars().count()>255 {
+            errors.push(error("disks","disk_name must be at most 255 characters")); return Vec::new();
         }
         if !seen.insert(fields[0].to_lowercase()) {continue;}
         let storage=|index: usize, key: &str| -> Option<String> { fields.get(index).copied().filter(|s: &&str| !s.is_empty()).map(str::to_owned).or_else(||{let s=text(raw,key); if s.is_empty(){None}else{Some(s.to_owned())}}) };
-        result.push(Disk{name:fields[0].into(),size:size.unwrap(),storage_name:storage(2,"storage_name"),storage_type:storage(3,"storage_type")});
+        let storage_name=storage(2,"storage_name");
+        let storage_type=storage(3,"storage_type");
+        if storage_name.as_deref().is_some_and(|s|s.chars().count()>255) {
+            errors.push(error("disks","storage_name must be at most 255 characters")); return Vec::new();
+        }
+        if storage_type.as_deref().is_some_and(|s|s.chars().count()>100) {
+            errors.push(error("disks","storage_type must be at most 100 characters")); return Vec::new();
+        }
+        result.push(Disk{name:fields[0].into(),size,storage_name,storage_type});
     }
     result
 }
@@ -49,6 +65,8 @@ fn applications(raw: &Value,errors: &mut Vec<Value>) -> Vec<(String,Option<Strin
     for part in parts(text(raw,"applications")) {
         let (name,owner)=part.split_once(':').unwrap_or((part,""));let name=name.trim();let owner=owner.trim();
         if name.is_empty(){errors.push(error("applications","must be name or name:owner entries separated by ;"));return Vec::new();}
+        if name.chars().count()>255{errors.push(error("applications","app_name must be at most 255 characters"));return Vec::new();}
+        if owner.chars().count()>255{errors.push(error("applications","app_owner must be at most 255 characters"));return Vec::new();}
         if seen.insert(name.to_lowercase()){result.push((name.into(),if owner.is_empty(){None}else{Some(owner.into())}));}
     }result
 }
@@ -58,6 +76,7 @@ fn ips(raw: &Value,key: &str,errors: &mut Vec<Value>) -> Vec<String> {
         let ip=part.split('/').next().unwrap_or("").trim();
         if ip.is_empty(){continue;}
         if ip.contains(':'){errors.push(error(key,"must be IP addresses separated by ;"));return Vec::new();}
+        if ip.chars().count()>50{errors.push(error(key,"IP address must be at most 50 characters"));return Vec::new();}
         result.push(ip.into());
     }
     result
@@ -171,7 +190,7 @@ fn normalize(raw: &Value) -> (Option<Value>,Vec<Value>) {
         if value.is_empty(){continue;}
         if allowed.contains(&value.as_str()){normalized.insert(key.into(),json!(value));}else{errors.push(error(key,format!("must be one of {}",allowed.join(", "))));}
     }
-    for key in ["cpu_cores","memory_mb"]{let value=text(raw,key);if value.is_empty(){continue;}match value.parse::<i64>(){Ok(n) if n>=0=>{normalized.insert(key.into(),json!(n));},_=>errors.push(error(key,"must be an integer >= 0"))}}
+    for key in ["cpu_cores","memory_mb"]{let value=text(raw,key);if value.is_empty(){continue;}match value.parse::<i32>(){Ok(n) if n>=0=>{normalized.insert(key.into(),json!(n));},_=>errors.push(error(key,"must be an integer between 0 and 2147483647"))}}
     for key in BOOLS{let value=text(raw,key).to_lowercase();if value.is_empty(){continue;}match value.as_str(){"true"|"yes"|"1"=>{normalized.insert((*key).into(),json!(true));},"false"|"no"|"0"=>{normalized.insert((*key).into(),json!(false));},_=>errors.push(error(key,"must be one of true, false, yes, no, 1, 0"))}}
     for key in DATES{
         let value=text(raw,key);
@@ -179,6 +198,17 @@ fn normalize(raw: &Value) -> (Option<Value>,Vec<Value>) {
         if let Some(date)=parse_date(value){normalized.insert((*key).into(),json!(date.to_string()));}else{errors.push(error(key,"must be ISO date YYYY-MM-DD"));}
     }
     for key in COLUMNS {if ["name","platform","cluster","status","environment","criticality","os_family","vm_type","cpu_cores","memory_mb","tags","virtual_hosts"].contains(key) || BOOLS.contains(key)||DATES.contains(key){continue;}let value=text(raw,key);if !value.is_empty(){normalized.insert((*key).into(),json!(value));}}
+    const MAX_LEN: &[(&str, usize)] = &[
+        ("sr_id", 50), ("os_version", 100), ("backup_location", 500),
+        ("name", 255), ("external_id", 255), ("datacenter", 255), ("cluster", 255),
+        ("node", 255), ("os_distribution", 255), ("owner", 255),
+        ("business_owner", 255), ("technical_owner", 255),
+    ];
+    for &(key, max) in MAX_LEN {
+        if normalized.get(key).and_then(Value::as_str).is_some_and(|s| s.chars().count() > max) {
+            errors.push(error(key, format!("must be at most {max} characters")));
+        }
+    }
     let vh_raw=if !text(raw,"virtual_hosts").is_empty(){text(raw,"virtual_hosts")}else{text(raw,"fqdn")};
     if !vh_raw.trim().is_empty(){
         let trimmed=vh_raw.trim();
@@ -441,7 +471,9 @@ pub async fn preview(State(state):State<AppState>,user:Editor,_:Csrf,mut multipa
     while let Some(mut field)=multipart.next_field().await.map_err(|e|ApiError::bad_request(e.to_string()))? {
         match field.name(){Some("full_inventory")=>{let flag=field.text().await.map_err(|e|ApiError::bad_request(e.to_string()))?;match flag.to_lowercase().as_str(){"true"|"1"|"yes"|"on"|"t"|"y"=>full_inventory=true,"false"|"0"|"no"|"off"|"f"|"n"=>full_inventory=false,_=>return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY,"full_inventory must be a boolean"))}},Some("file")=>{
             if !matches!(field.content_type(),Some("text/csv"|"application/csv"|"application/vnd.ms-excel")){return Err(ApiError::bad_request("CSV upload must use text/csv content type"));}
-            filename=field.file_name().filter(|s|!s.is_empty()).unwrap_or("upload.csv").into();let mut content=Vec::new();
+            filename=field.file_name().filter(|s|!s.is_empty()).unwrap_or("upload.csv").into();
+            if filename.chars().count()>255{return Err(ApiError::bad_request("CSV filename must be at most 255 characters"));}
+            let mut content=Vec::new();
             while let Some(chunk)=field.chunk().await.map_err(|e|ApiError::bad_request(e.to_string()))?{if content.len()+chunk.len()>5*1024*1024{return Err(ApiError::bad_request("CSV file exceeds 5 MiB"));}content.extend_from_slice(&chunk);}bytes=Some(content);
         },_=>{}}
     }
@@ -588,8 +620,7 @@ async fn attach_children(connection:&mut PgConnection,id:Uuid,raw:&Value,user:Uu
     let mut existing:HashSet<_>=vm["disks"].as_array().into_iter().flatten().map(|d|text(d,"disk_name").to_lowercase()).collect();
     let mut order=vm["disks"].as_array().map(Vec::len).unwrap_or(0) as i32;
     for disk in disks(raw,&mut Vec::new()){if !existing.insert(disk.name.to_lowercase()){continue;}
-        let size=i32::try_from(disk.size).map_err(|_|ApiError::new(StatusCode::UNPROCESSABLE_ENTITY,"disk size is outside the database integer range"))?;
-        sqlx::query("INSERT INTO vm_disks(id,vm_id,disk_name,size_gb,storage_name,storage_type,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(Uuid::new_v4()).bind(id).bind(disk.name).bind(size).bind(disk.storage_name).bind(disk.storage_type).bind(order).execute(&mut *connection).await.map_err(db_error)?;order+=1;
+        sqlx::query("INSERT INTO vm_disks(id,vm_id,disk_name,size_gb,storage_name,storage_type,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(Uuid::new_v4()).bind(id).bind(disk.name).bind(disk.size).bind(disk.storage_name).bind(disk.storage_type).bind(order).execute(&mut *connection).await.map_err(db_error)?;order+=1;
     }
     let mut order=vm["networks"].as_array().map(Vec::len).unwrap_or(0) as i32;
     let plan=plan_networks_and_mappings(Some(&vm),raw);
@@ -1050,5 +1081,31 @@ mod tests{
         let plan_over = plan_networks_and_mappings(Some(&vm_many), &json!({"ip_mappings": add_10}));
         assert_eq!(plan_over.mapping_errors.len(), 1);
         assert!(plan_over.mapping_errors[0]["message"].as_str().unwrap().contains("cannot exceed 256 IP mapping pairs for this VM"));
+    }
+    #[test]
+    fn normalize_rejects_oversized_integers_and_column_lengths(){
+        let (n, e) = normalize(&json!({"name":"a","platform":"pve","cluster":"c","disks":"os:9999999999"}));
+        assert!(n.is_none());
+        assert!(e.iter().any(|err| err["field"] == "disks"));
+
+        let (n, e) = normalize(&json!({"name":"a","platform":"pve","cluster":"c","cpu_cores":"9999999999","memory_mb":"9999999999"}));
+        assert!(n.is_none());
+        assert!(e.iter().any(|err| err["field"] == "cpu_cores"));
+        assert!(e.iter().any(|err| err["field"] == "memory_mb"));
+
+        let (n, e) = normalize(&json!({
+            "name": "x".repeat(256),
+            "platform": "pve",
+            "cluster": "c",
+            "sr_id": "s".repeat(51),
+            "os_version": "v".repeat(101),
+            "backup_location": "b".repeat(501),
+            "disks": format!("{}:10:{}:{}", "d".repeat(256), "n".repeat(10), "t".repeat(10)),
+            "applications": "a".repeat(256),
+        }));
+        assert!(n.is_none());
+        for field in ["name", "sr_id", "os_version", "backup_location", "disks", "applications"] {
+            assert!(e.iter().any(|err| err["field"] == field), "expected error for {field}: {e:?}");
+        }
     }
 }
