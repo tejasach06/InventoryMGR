@@ -192,7 +192,11 @@ export function InventoryPage() {
 
   const currentFilters = useMemo(() => filtersFromParams(searchParams), [searchParams]);
   const hasFilterChanges = useMemo(
-    () => filterNames.some((name) => filters[name].join(',') !== currentFilters[name].join(',')),
+    () => filterNames.some((name) => {
+      const a = filters[name];
+      const b = currentFilters[name];
+      return a.length !== b.length || a.some((value, index) => value !== b[index]);
+    }),
     [filters, currentFilters],
   );
 

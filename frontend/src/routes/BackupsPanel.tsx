@@ -182,9 +182,13 @@ export function BackupsPanel() {
                   const d = new Date();
                   d.setHours(localHour, 0, 0, 0);
                   const utcHour = d.getUTCHours();
+                  const utcMinute = d.getUTCMinutes();
+                  const utcLabel = utcMinute === 0
+                    ? `${String(utcHour).padStart(2, '0')}:00 UTC`
+                    : `${String(utcHour).padStart(2, '0')}:${String(utcMinute).padStart(2, '0')} UTC`;
                   return (
                     <option key={localHour} value={utcHour}>
-                      {String(localHour).padStart(2, "0")}:00 Local ({String(utcHour).padStart(2, "0")}:00 UTC)
+                      {String(localHour).padStart(2, '0')}:00 Local ({utcLabel})
                     </option>
                   );
                 })}

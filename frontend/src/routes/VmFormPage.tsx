@@ -463,7 +463,7 @@ function VirtualHostRows({
   };
 
   return (
-    <div className="mt-4 border-t border-[var(--border)] pt-4">
+    <div className="mt-4 border-t border-[var(--color-border)] pt-4">
       <p className={labelClass}>Virtual hosts</p>
       <p className={helpTextClass}>Domains or website names hosted on this virtual machine.</p>
       {hosts.length > 0 && (

@@ -11,6 +11,7 @@ import {
   advancedFilterConfig,
   advancedFilterLabels,
   coreFilterTypes,
+  coreFilters,
   dynamicFetchers,
   filterGroups,
   type AdvancedFilterName,
@@ -18,7 +19,6 @@ import {
   type DynamicFilterName,
 } from './filterConfig';
 
-const coreFilterNamesInDrawer: readonly string[] = ['status', 'platform', 'criticality'];
 
 const applyButtonClass =
   'inline-flex items-center gap-2 justify-center rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-on-accent)] transition-colors duration-150 hover:bg-[var(--color-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-[var(--color-surface)]';
@@ -94,7 +94,7 @@ export function FilterDrawer({
     const label = advancedFilterLabels[name];
     const values = staged[name] ?? [];
 
-    if (coreFilterNamesInDrawer.includes(name) && config.kind === 'multiSelect') {
+    if ((coreFilters as readonly string[]).includes(name) && config.kind === 'multiSelect') {
       return (
         <div key={name} className="space-y-2">
           <span className={labelClass}>{label}</span>
