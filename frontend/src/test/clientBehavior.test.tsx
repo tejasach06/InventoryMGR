@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePathname } from 'next/navigation';
-import { AppNav, buildNavItems, canSeeUsers } from '../components/AppNav';
+import { AppNav, buildNavItems } from '../components/AppNav';
 import type { ImportBatch } from '../api/types';
 import { canEditInventory } from '../lib/permissions';
 import { summarizePreview } from '../routes/ImportCsvPage';
@@ -91,11 +91,7 @@ describe('role-based navigation', () => {
     expect(canEditInventory('viewer')).toBe(false);
   });
 
-  it('allows only admins to see user management', () => {
-    expect(canSeeUsers('admin')).toBe(true);
-    expect(canSeeUsers('editor')).toBe(false);
-    expect(canSeeUsers('viewer')).toBe(false);
-
+  it('builds role-based navigation items without Users', () => {
     expect(buildNavItems({ role: 'viewer' }).filter((item) => item.visible).map((item) => item.label)).toEqual(['Inventory', 'Storage', 'Clusters', 'Settings']);
     expect(buildNavItems({ role: 'editor' }).filter((item) => item.visible).map((item) => item.label)).toEqual(['Inventory', 'Storage', 'Clusters', 'Import', 'Settings']);
     expect(buildNavItems({ role: 'admin' }).filter((item) => item.visible).map((item) => item.label)).toEqual(['Inventory', 'Storage', 'Clusters', 'Import', 'Settings']);
