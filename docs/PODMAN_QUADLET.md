@@ -82,13 +82,8 @@ Use Quadlet for a systemd-managed host deployment with secrets and
 
 ## Deployment verification
 
-Run `just test-deploy-quadlet` from VM101 to build images and verify the unchanged
-checked-in units under Aspire's existing rootless user. The verifier refuses
-occupied fixed names or ports, creates fresh secrets and storage, checks image
-identity and frontend API routing, captures diagnostics, and stops units before
-removing only its own resources. This uses explicit readiness-gated startup; it
-does not prove unattended boot ordering.
-
-`just test-deploy` verifies Compose first, cleans it up, then verifies Quadlet.
-See [the runbook](./RUNBOOK.md#deployment-verification) for prerequisites and
-failure recovery.
+The automated Quadlet check ran on the Aspire host, which is decommissioned, so
+the checked-in units have no automated deployment check now. `just test-deploy`
+verifies the Compose stack on the local Podman; see
+[the runbook](./RUNBOOK.md#deployment-verification). Verify Quadlet changes by
+hand on a systemd host before relying on them.

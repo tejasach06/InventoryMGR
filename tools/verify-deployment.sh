@@ -651,12 +651,12 @@ source_checksums() {
 }
 
 controller() {
-    MODE=${1:-all}
+    MODE=${1:-local}
     case $MODE in
-        --help|-h) printf 'Usage: %s [compose|quadlet|all|local]\nBuild on VM101; verify transferred images on tejas@192.168.0.21.\nlocal: build the database and backend images and verify the Compose stack on this machine'"'"'s Podman (no SSH, no frontend).\n' "$0"; return;;
-        compose|quadlet|all) ;;
+        --help|-h) printf 'Usage: %s [local]\nlocal (default): build the database and backend images and verify the Compose stack on this machine'"'"'s Podman (no SSH, no frontend).\n' "$0"; return;;
+        compose|quadlet|all) fail "The Aspire host is decommissioned, so '$MODE' no longer runs; use: verify-deployment.sh local";;
         local) LOCAL=1; MODE=compose;;
-        *) fail 'Usage: verify-deployment.sh [compose|quadlet|all|local]';;
+        *) fail 'Usage: verify-deployment.sh [local]';;
     esac
     ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
     cd "$ROOT"
