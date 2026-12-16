@@ -1,7 +1,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha256};
 use std::env;
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Settings {
     pub app_env: String,
     pub database_url: String,
@@ -17,6 +17,25 @@ pub struct Settings {
     pub host: String,
     pub port: u16,
 }
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Settings")
+            .field("app_env", &self.app_env)
+            .field("database_url", &"[REDACTED]")
+            .field("jwt_secret", &"[REDACTED]")
+            .field("encryption_key", &"[REDACTED]")
+            .field("session_cookie_name", &self.session_cookie_name)
+            .field("csrf_cookie_name", &self.csrf_cookie_name)
+            .field("secure_cookies", &self.secure_cookies)
+            .field("cors_origins", &self.cors_origins)
+            .field("backup_dir", &self.backup_dir)
+            .field("pg_bin_dir", &self.pg_bin_dir)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .finish()
+    }
+}
+
 const PLACEHOLDER_JWT_SECRET: &str = "replace-with-32-byte-random-secret";
 const MIN_JWT_SECRET_BYTES: usize = 32;
 
@@ -64,7 +83,7 @@ impl Settings {
     }
     fn from_vars(var: impl Fn(&str) -> Option<String>) -> Self {
         let get = |key: &str, default: &str| var(key).unwrap_or_else(|| default.to_owned());
-        let app_env = get("APP_ENV", "development");
+        let app_env = get("APP_ENV", "production");
         let jwt_secret = get("JWT_SECRET", PLACEHOLDER_JWT_SECRET);
         if let Err(reason) = validate_jwt_secret(&app_env, &jwt_secret) {
             panic!("{reason}");
@@ -165,5 +184,27 @@ mod tests {
     #[should_panic(expected = "COOKIE_SECURE")]
     fn invalid_cookie_secure_panics() {
         settings(&[("APP_ENV", "test"), ("COOKIE_SECURE", "maybe")]);
+    }
+    #[test]
+    fn debug_redacts_secrets() {
+        const DB_URL: &str = "postgresql://user:super_secret_pw@db.example:5432/inventorymgr";
+        let s = settings(&[
+            ("APP_ENV", "production"),
+            ("JWT_SECRET", STRONG),
+            ("ENCRYPTION_KEY", KEY),
+            ("DATABASE_URL", DB_URL),
+        ]);
+        let formatted = format!("{s:?}");
+        assert!(!formatted.contains(STRONG), "jwt_secret leaked in Debug");
+        assert!(!formatted.contains(KEY), "encryption_key leaked in Debug");
+        assert!(!formatted.contains("super_secret_pw"), "database password leaked in Debug");
+        assert!(!formatted.contains(DB_URL), "database_url leaked in Debug");
+        assert!(formatted.contains("[REDACTED]"), "expected [REDACTED] marker in Debug");
+    }
+    #[test]
+    fn unset_app_env_defaults_to_production() {
+        let s = settings(&[("JWT_SECRET", STRONG), ("ENCRYPTION_KEY", KEY)]);
+        assert_eq!(s.app_env, "production");
+        assert!(s.secure_cookies);
     }
 }
