@@ -214,14 +214,17 @@ Existing installs created before `APP_DB_PASSWORD` was separated have `inventory
 
 **Compose:**
 
-1. Generate a URL-safe password (avoid `@`, `:`, `/`, `?`, `#`, `%`): `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`.
-2. Update the role password in PostgreSQL over the local socket inside the db container (reading from stdin so the password does not appear on a command line):
+1. Generate a URL-safe password (avoid `@`, `:`, `/`, `?`, `#`, `%`) with `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='` and set `APP_DB_PASSWORD=` in `.env`.
+2. Update the role password in PostgreSQL over the local socket inside the db container, reading `APP_DB_PASSWORD` from `.env` via stdin so it never appears on a command line or in shell history:
    ```sh
    {
-     printf 'ALTER ROLE inventorymgr_app PASSWORD %s;\n' "'<NEW_APP_DB_PASSWORD>'"
+     printf "\\set app_password '"
+     grep '^APP_DB_PASSWORD=' .env | cut -d= -f2- | tr -d '\r\n' | sed "s/'/''/g"
+     printf "'\n"
+     printf "SELECT format('ALTER ROLE %%I PASSWORD %%L', 'inventorymgr_app', :'app_password')\\gexec\n"
    } | podman compose exec -T db psql -U inventorymgr -d inventorymgr -v ON_ERROR_STOP=1
    ```
-3. Set `APP_DB_PASSWORD=<NEW_APP_DB_PASSWORD>` in `.env` and recreate/restart the backend (`podman compose up -d backend`).
+3. Recreate/restart the backend (`podman compose up -d backend`).
 
 **Quadlet:**
 

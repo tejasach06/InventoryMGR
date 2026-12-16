@@ -102,9 +102,13 @@ quadlet-secrets:
 		printf '%s' "$app_db_password" | podman secret create inventorymgr-app-db-password - >/dev/null
 		printf 'postgresql://inventorymgr_app:%s@inventorymgr-db:5432/inventorymgr?sslmode=verify-full&sslrootcert=/run/secrets/db_ca' "$app_db_password" | podman secret create inventorymgr-database-url - >/dev/null
 		echo "created inventorymgr-app-db-password and inventorymgr-database-url"
+	elif [ "$app_exists" -eq 0 ] && [ "$dburl_exists" -eq 1 ]; then
+		echo "error: inventorymgr-database-url exists without inventorymgr-app-db-password (existing install)" >&2
+		echo "follow the app DB password rotation steps in docs/PODMAN_QUADLET.md instead of removing secrets and rerunning" >&2
+		exit 1
 	else
-		echo "error: inventorymgr-app-db-password and inventorymgr-database-url must be created together" >&2
-		echo "delete the stale InventoryMGR app database secret and rerun: podman secret rm inventorymgr-app-db-password inventorymgr-database-url" >&2
+		echo "error: inventorymgr-app-db-password exists without inventorymgr-database-url" >&2
+		echo "follow the app DB password rotation steps in docs/PODMAN_QUADLET.md to recreate inventorymgr-database-url" >&2
 		exit 1
 	fi
 
