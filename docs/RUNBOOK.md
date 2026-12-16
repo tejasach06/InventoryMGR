@@ -88,7 +88,6 @@ Schema revision `0027` drops `audit_log_vm_id_fkey` to preserve audit records on
 `alembic_version.version_num` remains the revision ledger.
 There is no `_sqlx_migrations` ledger.
 Unknown revisions and nonempty unversioned schemas fail startup.
-PostgreSQL 16-to-17 upgrades use `tools/migrate-postgres-16-to-17.sh --confirm` during an explicit maintenance window. Rehearse first on a throwaway volume labelled `inventorymgr.migration-dry-run=1` with `tools/migrate-postgres-16-to-17.sh --dry-run VOLUME` (a pass ends with `DRY RUN PASSED`; set `TARGET_IMAGE` to a PostgreSQL 17 image, since the default tag is now PostgreSQL 18). The script stops and masks application writers before copying the stopped PostgreSQL 16 volume, validates the PostgreSQL 17 candidate in isolation, and compares database and table row counts before promotion. It retains both the immutable PostgreSQL 16 snapshot and the PostgreSQL 17 volume. Before promotion, rollback restores the PostgreSQL 16 Quadlet configuration; after promotion, rollback requires stopping writers and deliberately selecting the retained PostgreSQL 16 snapshot. Review the script's private evidence directory before deleting either volume. Run `just build-prod` first; the script uses `localhost/inventorymgr-postgres:latest`. Its `inventorymgr-db.container.d/99-pg17-migration.conf` drop-in pins `Image=` to an image ID and overrides the base unit, so hosts migrated earlier keep the previous PostgreSQL image until that line is changed to `localhost/inventorymgr-postgres:latest` in a maintenance window.
 
 ### PostgreSQL 17-to-18 upgrade
 
@@ -101,7 +100,7 @@ What it does, in order:
 3. It records every database's per-table row counts and the `alembic_version` head, then writes a `pg_dumpall` backup.
 4. Backup gate: the dump must be non-empty, end with the `pg_dumpall` completion trailer, name every database and match its recorded SHA-256. Any failure stops the run before the database configuration is touched.
 5. It restores the dump into a new PostgreSQL 18 volume (`inventorymgr-pgdata-pg18`) with SQL errors fatal, then compares database list, row counts and `alembic_version` head against step 3. It stops that PostgreSQL 18 cleanly, reopens the volume and compares again.
-6. Only then it points the database Quadlet at the new image and volume through the drop-in `inventorymgr-db.container.d/99-pg18-migration.conf` (it sorts after the 16-to-17 `99-pg17-migration.conf`, whose `Volume=` it resets), confirms the server reports PostgreSQL 18, and resumes the writers that were active before.
+6. Only then it points the database Quadlet at the new image and volume through the drop-in `inventorymgr-db.container.d/99-pg18-migration.conf` (it sorts after an older `99-pg17-migration.conf` drop-in, if the host has one, and resets its `Volume=`), confirms the server reports PostgreSQL 18, and resumes the writers that were active before.
 
 Procedure:
 
