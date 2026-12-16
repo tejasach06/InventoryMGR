@@ -8,6 +8,8 @@ ContainerName=inventorymgr-frontend
 Image=localhost/inventorymgr-frontend:latest
 Network=inventorymgr.network
 PublishPort=127.0.0.1:3000:3000
+DropCapability=ALL
+NoNewPrivileges=true
 HealthCmd=node /app/healthcheck.cjs
 HealthInterval=30s
 HealthTimeout=5s
@@ -16,6 +18,8 @@ HealthRetries=3
 [Service]
 Restart=always
 TimeoutStartSec=900
+MemoryMax=256M
+CPUQuota=50%
 
 [Install]
 WantedBy=default.target

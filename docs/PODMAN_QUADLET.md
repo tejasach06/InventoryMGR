@@ -44,13 +44,10 @@ automatically on `daemon-reload`.
 - Backend health: `HealthCmd=curl -f http://127.0.0.1:8000/api/health`,
   published at `127.0.0.1:8000` only (bind to loopback; front a reverse proxy
   for external access).
-- `Requires=` and `After=` order service startup; they do not wait for container
-  health. Wait for database readiness, then backend readiness, before starting
-  the next consumer. Restart policies can conceal a cold-start failure.
-- The backup mount uses `%h/inventorymgr-backups` (keep mode `0700` because backup archives contain full database contents). The backend runs as container
-  UID/GID 1000. For a new rootless mount, set ownership in the Podman user
-  namespace (`podman unshare chown 1000:1000 <new-directory>`); do not change an
-  existing backup directory or make it world-writable.
+- `inventorymgr-db` and `inventorymgr-backend` set `Notify=healthy`, so systemd
+  waits for each unit's healthcheck to pass before starting dependent units via
+  `Requires=` and `After=`.
+- The backup mount uses `%h/inventorymgr-backups` (keep mode `0700` because backup archives contain full database contents). `inventorymgr-backend.container` sets `UserNS=keep-id:uid=1000,gid=1000` so container UID/GID 1000 maps to your host user; keep `%h/inventorymgr-backups` owned by your host user (do not make it world-writable).
 
 ## Rotating secrets
 
