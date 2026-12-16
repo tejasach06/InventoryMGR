@@ -35,6 +35,41 @@ Email fields accept at most 254 bytes; passwords accept at most 1,024 characters
 
 Access and refresh tokens are bound to each user's stored credential verifier. A password reset invalidates both token types for that user without signing out other users. Upgrading from tokens without this binding requires a one-time fresh login. Restore still invalidates all prior sessions.
 
+## Admin recovery
+
+When no **Admin** can sign in, an **Operator** with host shell access can create a new local Admin or reset a local user's password without exposing the API. These subcommands connect to PostgreSQL using the container's runtime configuration and do not start the HTTP server, scheduler, or backups. Passwords are read from the TTY (prompted twice without echo) or from stdin, never as a CLI argument, and are never logged.
+
+- `admin create <email>` creates an active, local Admin user. It fails if the email already exists and never promotes an existing user.
+- `admin reset-password <email>` updates a local user's password and revokes their existing sessions. It refuses non-local (LDAP) users and leaves `is_active` unchanged (printing a warning if the user is inactive).
+- Both commands emit a structured `target: "audit"` event (`admin_create` or `admin_password_reset`) with `actor="operator"` to the container logs.
+
+**Quadlet** (container `inventorymgr-backend`):
+
+```sh
+# Prompted from a host shell without echo and piped on stdin
+read -rs -p "New password: " pw && printf '\n'
+printf '%s\n' "$pw" | podman exec -i inventorymgr-backend inventorymgr-backend admin create admin@example.com
+unset pw
+
+read -rs -p "New password: " pw && printf '\n'
+printf '%s\n' "$pw" | podman exec -i inventorymgr-backend inventorymgr-backend admin reset-password admin@example.com
+unset pw
+```
+
+**Compose** (service `backend`):
+
+```sh
+read -rs -p "New password: " pw && printf '\n'
+printf '%s\n' "$pw" | podman compose exec -T backend inventorymgr-backend admin create admin@example.com
+unset pw
+
+read -rs -p "New password: " pw && printf '\n'
+printf '%s\n' "$pw" | podman compose exec -T backend inventorymgr-backend admin reset-password admin@example.com
+unset pw
+```
+
+For an interactive TTY prompt inside the container instead of piping, use `podman exec -it inventorymgr-backend inventorymgr-backend admin <subcommand> <email>` (Quadlet) or `podman compose exec backend inventorymgr-backend admin <subcommand> <email>` (Compose).
+
 ## Backups
 
 Scheduled backups run in the Rust backend and are disabled when `APP_ENV=test`.
