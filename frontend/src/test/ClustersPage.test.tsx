@@ -6,7 +6,7 @@ import { ClustersPage } from '../routes/ClustersPage';
 import { makeUser, renderWithProviders } from './utils';
 
 const hoisted = vi.hoisted(() => ({ pushMock: vi.fn() }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: hoisted.pushMock }) }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: hoisted.pushMock }), usePathname: () => '/clusters' }));
 
 beforeEach(() => { hoisted.pushMock.mockReset(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
