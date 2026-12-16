@@ -860,3 +860,122 @@ async fn login_failure_is_identical_for_unknown_email_and_wrong_password() {
     assert_eq!(known.0, StatusCode::UNAUTHORIZED);
     assert_eq!(known, unknown);
 }
+
+#[tokio::test]
+#[ignore = "requires Podman; creates and removes its own PostgreSQL 17 container"]
+async fn admin_create_succeeds_and_user_can_log_in() {
+    let (_database, state) = Database::start().await;
+    let user = crate::admin::create_admin(&state.pool, "Recovery@Example.COM", "recovery-password")
+        .await
+        .unwrap();
+    assert_eq!(user.email, "recovery@example.com");
+    assert_eq!(user.role, crate::models::user::UserRole::Admin);
+    assert!(user.is_active);
+    assert_eq!(user.auth_source, "local");
+
+    let mut browser = Browser::default();
+    assert_eq!(
+        browser.login(&state, "recovery@example.com", "recovery-password").await,
+        StatusCode::OK
+    );
+    let (status, me) = browser.request(&state, "GET", "/auth/me", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["role"], "admin");
+}
+
+#[tokio::test]
+#[ignore = "requires Podman; creates and removes its own PostgreSQL 17 container"]
+async fn admin_create_on_existing_email_fails_without_promoting() {
+    let (_database, state) = Database::start().await;
+    let mut admin = Browser::default();
+    assert_eq!(
+        admin
+            .request(
+                &state,
+                "POST",
+                "/auth/setup",
+                Some(json!({"email":"admin@example.com","password":"admin-password"})),
+            )
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        admin
+            .request(
+                &state,
+                "POST",
+                "/users",
+                Some(json!({"email":"viewer@example.com","password":"viewer-password","role":"viewer"})),
+            )
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+
+    let err = crate::admin::create_admin(&state.pool, "viewer@example.com", "another-password")
+        .await
+        .unwrap_err();
+    assert!(err.contains("already exists"), "{err}");
+
+    let mut viewer = Browser::default();
+    assert_eq!(viewer.login(&state, "viewer@example.com", "viewer-password").await, StatusCode::OK);
+    let (status, me) = viewer.request(&state, "GET", "/auth/me", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["role"], "viewer");
+}
+
+#[tokio::test]
+#[ignore = "requires Podman; creates and removes its own PostgreSQL 17 container"]
+async fn admin_reset_password_changes_password_and_revokes_sessions() {
+    let (_database, state) = Database::start().await;
+    let mut admin = Browser::default();
+    assert_eq!(
+        admin
+            .request(
+                &state,
+                "POST",
+                "/auth/setup",
+                Some(json!({"email":"admin@example.com","password":"admin-password"})),
+            )
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    assert_eq!(admin.request(&state, "GET", "/auth/me", None).await.0, StatusCode::OK);
+
+    assert!(crate::admin::reset_password(&state.pool, "nobody@example.com", "new-admin-password")
+        .await
+        .is_err());
+
+    let updated = crate::admin::reset_password(&state.pool, "admin@example.com", "new-admin-password")
+        .await
+        .unwrap();
+    assert!(updated.is_active);
+
+    // Existing session must be revoked.
+    assert_eq!(admin.request(&state, "GET", "/auth/me", None).await.0, StatusCode::UNAUTHORIZED);
+
+    let mut fresh = Browser::default();
+    assert_eq!(fresh.login(&state, "admin@example.com", "admin-password").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(fresh.login(&state, "admin@example.com", "new-admin-password").await, StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "requires Podman; creates and removes its own PostgreSQL 17 container"]
+async fn admin_reset_password_refuses_ldap_user() {
+    let (_database, state) = Database::start().await;
+    sqlx::query(
+        "INSERT INTO users(id,email,password_hash,role,is_active,auth_source,preferences,created_at,updated_at) \
+         VALUES($1,'ldap@example.com','unused','admin',true,'ldap','{}',now(),now())",
+    )
+    .bind(Uuid::new_v4())
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let err = crate::admin::reset_password(&state.pool, "ldap@example.com", "new-password")
+        .await
+        .unwrap_err();
+    assert!(err.contains("non-local"), "{err}");
+}
