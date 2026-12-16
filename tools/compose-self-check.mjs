@@ -19,6 +19,7 @@ assert.ok(filter, "Worker jq transform not found");
 const run = "self-check";
 const password = 'test-password-"\\';
 const jwt = 'test-jwt-"\\';
+const enc = 'test-enc-"\\';
 const work = "/tmp/compose self-check";
 const dbTag = "localhost/test-postgres:self-check";
 const backendTag = "localhost/test-backend:self-check";
@@ -53,7 +54,7 @@ for (const stale of [false, true]) {
   backend.userns_mode = "keep-id:uid=1000,gid=1000";
   backend.environment = {
     APP_ENV: "development", DATABASE_URL: `postgresql://inventorymgr_app:${password}@db:5432/inventorymgr?sslmode=verify-full&sslrootcert=/run/secrets/db_ca`,
-    JWT_SECRET: jwt, BACKUP_DIR: "/var/lib/inventorymgr/backups",
+    JWT_SECRET: jwt, ENCRYPTION_KEY: enc, BACKUP_DIR: "/var/lib/inventorymgr/backups",
     SESSION_COOKIE_NAME: `imgr_${run}`, CSRF_COOKIE_NAME: `csrf_${run}`,
   };
   backend.volumes = [`${work}/backups:/var/lib/inventorymgr/backups:z`];
@@ -66,7 +67,7 @@ for (const stale of [false, true]) {
   expected.networks = { frontend_net: { labels }, backend_net: { internal: true, labels }, probe_net: { labels } };
 
   const transformed = spawnSync("jq", [
-    "--arg", "run", run, "--arg", "password", password, "--arg", "jwt", jwt,
+    "--arg", "run", run, "--arg", "password", password, "--arg", "jwt", jwt, "--arg", "enc", enc,
     "--arg", "work", work, "--arg", "db_tag", dbTag, "--arg", "backend_tag", backendTag, "--arg", "frontend_tag", frontendTag,
     "--argjson", "ports", JSON.stringify(ports), filter[1],
   ], { input: JSON.stringify(input), encoding: "utf8" });

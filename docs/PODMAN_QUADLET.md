@@ -17,14 +17,15 @@ systemd-managed Podman containers (rootless). Unit files live in `quadlet/`.
 The database consumes `inventorymgr-postgres-password` and mounts the TLS pair
 `inventorymgr-db-server-crt` / `inventorymgr-db-server-key` (it refuses to start
 without them). The backend mounts the CA `inventorymgr-db-ca` and consumes
-`inventorymgr-jwt-secret` and `inventorymgr-database-url` (which must set
+`inventorymgr-jwt-secret`, `inventorymgr-encryption-key` (the AES-256-GCM key for
+stored secrets) and `inventorymgr-database-url` (which must set
 `sslmode=verify-full&sslrootcert=/run/secrets/db_ca`) as environment secrets.
 The frontend has no `Secret=` directives.
 
 ## First-time setup
 
 ```
-just quadlet-secrets    # creates inventorymgr-jwt-secret, -postgres-password,
+just quadlet-secrets    # creates inventorymgr-jwt-secret, -encryption-key, -postgres-password,
                          # -db-ca, -db-server-crt, -db-server-key (certs/ from
                          # tools/gen-db-certs.sh),
                          # -database-url Podman secrets (idempotent)
@@ -62,7 +63,7 @@ automatically on `daemon-reload`.
 Podman secrets are immutable once created. To rotate:
 
 ```
-podman secret rm inventorymgr-jwt-secret
+podman secret rm inventorymgr-jwt-secret   # or inventorymgr-encryption-key (re-enter the LDAP bind password afterwards)
 just quadlet-secrets
 systemctl --user restart inventorymgr-backend.service
 ```

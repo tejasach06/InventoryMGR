@@ -29,7 +29,7 @@ connection — all data is user-entered or CSV-imported.
 
 ```
 just setup          # install from frozen lockfiles; requires host Rust, Node, pnpm, OpenSSL, Podman
-just env            # generate .env from .env.example (JWT_SECRET) and certs/ (private CA + database certificate)
+just env            # generate .env from .env.example (JWT_SECRET, ENCRYPTION_KEY) and certs/ (private CA + database certificate)
 just up-local       # requires native PostgreSQL 18 clients for backup and restore
 just api-dev        # cargo run on :8000
 just web-dev        # Next.js development server on :3000

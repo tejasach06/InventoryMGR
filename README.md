@@ -38,7 +38,7 @@ The fastest way to try it is the containerised stack. You need Podman with
 Compose and [`just`](https://github.com/casey/just).
 
 ```
-just up      # generates .env (with a JWT_SECRET) if needed, then podman compose up -d --build
+just up      # generates .env (with a JWT_SECRET and ENCRYPTION_KEY) if needed, then podman compose up -d --build
 ```
 
 Then open:

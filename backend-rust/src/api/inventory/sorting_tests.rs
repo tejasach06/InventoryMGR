@@ -61,7 +61,7 @@ impl Database {
             settings: Arc::new(Settings {
                 app_env: "test".into(),
                 database_url: url,
-                jwt_secret: "sorting-regression-fixture-key-not-production".into(),
+                jwt_secret: "sorting-regression-fixture-key-not-production".into(), encryption_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".into(),
                 session_cookie_name: "session".into(),
                 csrf_cookie_name: "csrf".into(),
                 secure_cookies: false,

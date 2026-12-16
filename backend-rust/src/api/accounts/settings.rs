@@ -81,7 +81,7 @@ async fn ldap_save(
     _csrf: Csrf,
     crate::api::deps::ValidatedJson(p): crate::api::deps::ValidatedJson<LdapUpdate>,
 ) -> Result<Json<Value>, ApiError> {
-    Ok(Json(ldap::save(&s.pool, &s.settings.jwt_secret, p.0).await?.read()))
+    Ok(Json(ldap::save(&s.pool, &s.settings, p.0).await?.read()))
 }
 async fn ldap_test(
     State(s): State<AppState>,
@@ -89,7 +89,7 @@ async fn ldap_test(
     _csrf: Csrf,
     crate::api::deps::ValidatedJson(p): crate::api::deps::ValidatedJson<LdapTest>,
 ) -> Result<Json<Value>, ApiError> {
-    let result = ldap::test(&s.pool, &s.settings.jwt_secret, p.0.get("username").and_then(Value::as_str), p.0.get("password").and_then(Value::as_str)).await?;
+    let result = ldap::test(&s.pool, &s.settings, p.0.get("username").and_then(Value::as_str), p.0.get("password").and_then(Value::as_str)).await?;
     Ok(Json(json!({"ok":result.ok,"message":result.message})))
 }
 impl crate::api::deps::JsonSchema for Update {

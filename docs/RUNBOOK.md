@@ -17,7 +17,8 @@ Runtime configuration comes from environment variables. See `.env.example`.
 |---|---|
 | `APP_ENV` | `development` or `production` (Compose defaults to `production`; `just env` writes `development` for local HTTP). Use `production` only over HTTPS because session cookies require a secure connection. |
 | `DATABASE_URL` | PostgreSQL connection string (uses the non-superuser `inventorymgr_app` role in Compose and Quadlet). The bundled database accepts TLS only, so it must carry `sslmode=verify-full&sslrootcert=<path to the private CA>`; see [Database TLS](#database-tls). |
-| `JWT_SECRET` | Random signing and encryption secret (required in Compose; `just env` generates it). Rotation invalidates sessions and prevents decryption of existing LDAP bind credentials. |
+| `JWT_SECRET` | Random session signing secret (required in Compose; `just env` generates it). Rotation invalidates sessions. It also keys legacy Fernet LDAP bind passwords that have not been re-saved yet (see `ENCRYPTION_KEY`). |
+| `ENCRYPTION_KEY` | 32 random bytes, base64 (`openssl rand -base64 32`); `just env` generates it, Quadlet reads it from the `inventorymgr-encryption-key` Podman secret. Encrypts stored secrets (the LDAP bind password) with AES-256-GCM, independent of `JWT_SECRET`. Required everywhere except `APP_ENV=development` (warns and derives a key from `JWT_SECRET`) and `APP_ENV=test`; a missing or malformed key stops production startup. Back it up: losing it makes the stored LDAP bind password unreadable. Do not rotate it casually: re-enter the LDAP bind password after changing it. Upgrading an existing install: add `ENCRYPTION_KEY=<openssl rand -base64 32>` to `.env` (Compose) or run `just quadlet-secrets` (Quadlet) before deploying; the stored LDAP bind password keeps working and is rewritten in the new format the next time LDAP settings are saved. |
 | `POSTGRES_PASSWORD` | Bootstrap PostgreSQL password (required in Compose; `just env` generates it). |
 | `BIND_ADDR` | Host bind address for Compose published ports (default `127.0.0.1`; set `0.0.0.0` only deliberately). |
 | `IMAGE_TAG` | Image tag for Compose (default `0.1.0`). Pin by `@sha256:...` digest for immutable registry deployments. |
@@ -145,7 +146,7 @@ Both `template` and `backup` tags exclude VMs from alert predicates, regardless 
 |---|---|
 | Backend container unhealthy | Read `podman compose logs backend` and confirm database readiness. |
 | Frontend returns 502 | Confirm backend health and the `INVENTORYMGR_API_URL` network address. |
-| LDAP login fails | Inspect the admin-only LDAP settings and confirm that the bind credential decrypts with the configured `JWT_SECRET`. |
+| LDAP login fails | Inspect the admin-only LDAP settings and confirm that the bind credential decrypts: values saved by this release need the same `ENCRYPTION_KEY`; an older unprefixed value needs the original `JWT_SECRET` until the LDAP settings are saved once. |
 | Settings endpoint returns 403 | These endpoints require an administrator. |
 | Migration drift | Compare `alembic_version` with head `0028`. Test repair on an isolated copy before touching live data. |
 | Backup filename rejected | Keep the generated archive name. Only the documented timestamp, label, optional UUID suffix, and `.dump` extension are allowed. |

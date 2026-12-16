@@ -226,7 +226,7 @@ async fn login(
                 if payload.password.is_empty() {
                     None
                 } else if let Ok(Some(entry)) =
-                    ldap::resolve(&config, &state.settings.jwt_secret, &email).await
+                    ldap::resolve(&config, &state.settings, &email).await
                 {
                     rate(&state, entry.dn().to_owned(), "ldap-bind", 10)?;
                     ldap::authenticate_resolved(&state.pool, &config, entry, &email, &payload.password).await?
