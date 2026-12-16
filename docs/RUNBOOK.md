@@ -41,7 +41,11 @@ When no **Admin** can sign in, an **Operator** with host shell access can create
 
 - `admin create <email>` creates an active, local Admin user. It fails if the email already exists and never promotes an existing user.
 - `admin reset-password <email>` updates a local user's password and revokes their existing sessions. It refuses non-local (LDAP) users and leaves `is_active` unchanged (printing a warning if the user is inactive).
-- Both commands emit a structured `target: "audit"` event (`admin_create` or `admin_password_reset`) with `actor="operator"` to the container logs.
+- Both commands emit a structured `target: "audit"` JSON event (`admin_create` or `admin_password_reset`) with `actor: "operator"` to the container logs (`podman logs inventorymgr-backend` for Quadlet, `podman compose logs backend` for Compose) and to the operator's terminal. Filter audit events with:
+
+```sh
+podman logs inventorymgr-backend 2>&1 | grep '"target":"audit"'
+```
 
 **Quadlet** (container `inventorymgr-backend`):
 

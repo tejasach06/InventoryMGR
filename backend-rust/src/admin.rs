@@ -4,8 +4,13 @@ use crate::{
     models::user::User,
     schemas::auth,
 };
+use chrono::Utc;
+use serde_json::json;
 use sqlx::PgPool;
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::{
+    fs::OpenOptions,
+    io::{self, BufRead, IsTerminal, Write},
+};
 use uuid::Uuid;
 
 const USAGE: &str = "\
@@ -124,6 +129,36 @@ fn read_password() -> Result<String, String> {
     }
 }
 
+fn write_audit_json<W: Write>(writer: &mut W, action: &str, user: &User) -> io::Result<()> {
+    let event = json!({
+        "ts": Utc::now().to_rfc3339(),
+        "target": "audit",
+        "action": action,
+        "actor": "operator",
+        "user_id": user.id,
+        "email": user.email,
+    });
+    writeln!(writer, "{event}")
+}
+
+fn emit_audit(action: &str, user: &User) {
+    let _ = write_audit_json(&mut io::stderr().lock(), action, user);
+    match OpenOptions::new().write(true).open("/proc/1/fd/1") {
+        Ok(mut pid1_stdout) => {
+            if let Err(err) = write_audit_json(&mut pid1_stdout, action, user) {
+                eprintln!(
+                    "Warning: failed to write audit event to /proc/1/fd/1 ({err}); audit line went only to this terminal"
+                );
+            }
+        }
+        Err(err) => {
+            eprintln!(
+                "Warning: could not open /proc/1/fd/1 ({err}); audit line went only to this terminal"
+            );
+        }
+    }
+}
+
 pub async fn create_admin(pool: &PgPool, email: &str, password: &str) -> Result<User, String> {
     let email = auth::email(email).map_err(validation_err)?;
     auth::password(password).map_err(validation_err)?;
@@ -144,14 +179,7 @@ pub async fn create_admin(pool: &PgPool, email: &str, password: &str) -> Result<
             format!("Database error: {e}")
         }
     })?;
-    tracing::info!(
-        target: "audit",
-        action = "admin_create",
-        actor = "operator",
-        user_id = %user.id,
-        email = %user.email,
-        "Operator created admin user"
-    );
+    emit_audit("admin_create", &user);
     Ok(user)
 }
 
@@ -192,14 +220,7 @@ async fn apply_reset_password(pool: &PgPool, user: &User, password: &str) -> Res
     revoke_user_sessions(pool, updated.id)
         .await
         .map_err(|e| e.message)?;
-    tracing::info!(
-        target: "audit",
-        action = "admin_password_reset",
-        actor = "operator",
-        user_id = %updated.id,
-        email = %updated.email,
-        "Operator reset local user password"
-    );
+    emit_audit("admin_password_reset", &updated);
     Ok(updated)
 }
 
@@ -280,5 +301,35 @@ mod tests {
 
         let mut empty = Cursor::new(b"");
         assert!(read_line_password(&mut empty).is_err());
+    }
+
+    #[test]
+    fn write_audit_json_writes_expected_single_line_event() {
+        let user = User {
+            id: Uuid::new_v4(),
+            email: "ops@example.com".into(),
+            password_hash: "argon2-secret-hash".into(),
+            role: crate::models::user::UserRole::Admin,
+            is_active: true,
+            auth_source: "local".into(),
+            preferences: json!({}),
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        let mut buf = Vec::new();
+        write_audit_json(&mut buf, "admin_create", &user).unwrap();
+        let line = String::from_utf8(buf).unwrap();
+        assert_eq!(line.lines().count(), 1);
+        assert!(!line.contains("argon2-secret-hash"));
+
+        let parsed: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(parsed["target"], "audit");
+        assert_eq!(parsed["action"], "admin_create");
+        assert_eq!(parsed["actor"], "operator");
+        assert_eq!(parsed["user_id"], user.id.to_string());
+        assert_eq!(parsed["email"], "ops@example.com");
+        assert!(parsed.get("password").is_none());
+        assert!(parsed.get("password_hash").is_none());
+        chrono::DateTime::parse_from_rfc3339(parsed["ts"].as_str().unwrap()).unwrap();
     }
 }
