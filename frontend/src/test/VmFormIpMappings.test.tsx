@@ -11,6 +11,7 @@ const { pushMock } = vi.hoisted(() => ({ pushMock: vi.fn() }));
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'vm-1' }),
   useRouter: () => ({ push: pushMock }),
+  usePathname: () => '/vms/vm-1/edit',
 }));
 
 beforeEach(() => {

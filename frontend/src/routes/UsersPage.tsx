@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { auth as authApi } from '../api/auth';
 import { detailMessage } from '../api/core';
 import type { User, UserRole } from '../api/types';
-import { Alert, Badge, ConfirmDialog, EmptyState, FieldError, PageHeader, PageTransition, Spinner, TableSkeleton, cardClass, helpTextClass, inputClass, labelClass, primaryButtonClass, secondaryButtonClass, dangerButtonClass, selectClass, tableBodyClass, tableClass, tableHeadClass, tableRowClass, tableWrapClass, monoClass } from '../components/ui';
+import { Alert, Badge, ConfirmDialog, EmptyState, FieldError, Spinner, TableSkeleton, cardClass, helpTextClass, inputClass, labelClass, primaryButtonClass, secondaryButtonClass, dangerButtonClass, selectClass, tableBodyClass, tableClass, tableHeadClass, tableRowClass, tableWrapClass, monoClass } from '../components/ui';
 import { useCurrentUser } from '../components/AuthContext';
 import { cn } from '../lib/classNames';
 
@@ -345,16 +345,5 @@ export function UsersPanel() {
         </>
       ) : null}
     </>
-  );
-}
-
-export function UsersPage() {
-  return (
-    <PageTransition>
-      <section>
-        <PageHeader title="Users" context="Administration" description="Manage local accounts, roles, and access state." />
-        <UsersPanel />
-      </section>
-    </PageTransition>
   );
 }

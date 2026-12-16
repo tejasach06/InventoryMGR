@@ -39,14 +39,16 @@ env:
 	    jwt_secret="$(openssl rand -hex 32)"
 	    encryption_key="$(openssl rand -base64 32)"
 	    postgres_password="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+	    app_db_password="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 	    certs_dir="$(pwd)/certs"
 	    sed \
 	        -e "s|^JWT_SECRET=.*|JWT_SECRET=${jwt_secret}|" \
 	        -e "s|^ENCRYPTION_KEY=.*|ENCRYPTION_KEY=${encryption_key}|" \
 	        -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${postgres_password}|" \
+	        -e "s|^APP_DB_PASSWORD=.*|APP_DB_PASSWORD=${app_db_password}|" \
 	        -e "s|CERTS_DIR|${certs_dir// /%20}|g" \
 	        .env.example > .env
-	    echo "wrote .env with generated JWT_SECRET, ENCRYPTION_KEY and POSTGRES_PASSWORD"
+	    echo "wrote .env with generated JWT_SECRET, ENCRYPTION_KEY, POSTGRES_PASSWORD, and APP_DB_PASSWORD"
 	fi
 
 build-prod:

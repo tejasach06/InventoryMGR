@@ -118,8 +118,7 @@ fn readable_archive(directory: &Path, archive: &Path, environment: &HashMap<Stri
 }
 
 fn spawn_backend(binary: &Path, environment: &HashMap<String, String>, log: &File, port: u16) -> Result<Process> {
-    let mut process = Process(Command::new(binary).envs(environment).current_dir(common::root())
-        .stdout(log.try_clone()?).stderr(log.try_clone()?).spawn()?);
+    let mut process = Process::spawn_with_log(binary, environment, log)?;
     common::wait_ready(&mut process.0, port)?;
     Ok(process)
 }
@@ -234,17 +233,7 @@ pub fn run(binary: &Path, output: &Path) -> Result<()> {
     let restore_entered = scratch.join("restore-entered");
     barrier(&pg_bin, "pg_restore", "before", &restore_entered, &release, false, false, Some(30_000), "live")?;
     let http_port = common::free_port()?;
-    let environment = HashMap::from([
-        ("APP_ENV".into(), "test".into()),
-        ("DATABASE_URL".into(), container.url("parity_restore")),
-        ("JWT_SECRET".into(), common::token(32)),
-        ("HOST".into(), "127.0.0.1".into()),
-        ("PORT".into(), http_port.to_string()),
-        ("BACKUP_DIR".into(), scratch.join("backups").to_string_lossy().into_owned()),
-        ("PG_BIN_DIR".into(), pg_bin.to_string_lossy().into_owned()),
-        ("PARITY_PG_CONTAINER".into(), container.name.clone()),
-        ("PARITY_PG_URL".into(), "postgresql://postgres@127.0.0.1:5432/parity_restore".into()),
-    ]);
+    let environment = container.bridge_env("parity_restore", http_port, &scratch.join("backups"), &pg_bin);
     let log = File::create(output.join("backend.log"))?;
     cleanup.process = Some(spawn_backend(&binary, &environment, &log, http_port)?);
     let mut admin = Client::new(http_port)?;

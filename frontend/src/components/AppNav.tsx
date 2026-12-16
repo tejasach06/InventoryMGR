@@ -13,10 +13,6 @@ interface NavItem {
   icon: ReactNode;
 }
 
-export function canSeeUsers(role: User['role'] | undefined): boolean {
-  return role === 'admin';
-}
-
 function IconGrid() {
   return (
     <svg className="h-4 w-4 flex-shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

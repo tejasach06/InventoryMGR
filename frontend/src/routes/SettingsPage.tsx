@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { useRouter, useSearchParams, type ReadonlyURLSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { settings as settingsApi } from '../api/settings';
 import { detailMessage } from '../api/core';
@@ -168,14 +168,8 @@ const SETTINGS_TAB_LABELS: Record<SettingsTab, string> = {
 
 export function SettingsPage() {
   const user = useCurrentUser();
-  let searchParams: ReadonlyURLSearchParams | null = null;
-  let router: { replace: (url: string) => void } | null = null;
-  try {
-    searchParams = useSearchParams();
-  } catch {}
-  try {
-    router = useRouter();
-  } catch {}
+  const searchParams = useSearchParams();
+  const router = useRouter();
 
   const paramTab = searchParams?.get('tab');
   const initialTab: SettingsTab =
@@ -194,16 +188,14 @@ export function SettingsPage() {
 
   const selectTab = (tab: SettingsTab) => {
     setActiveTabState(tab);
-    if (router && searchParams) {
-      const nextParams = new URLSearchParams(searchParams.toString());
-      if (tab === 'appearance') {
-        nextParams.delete('tab');
-      } else {
-        nextParams.set('tab', tab);
-      }
-      const qs = nextParams.toString();
-      router.replace(qs ? `/settings?${qs}` : '/settings');
+    const nextParams = new URLSearchParams(searchParams.toString());
+    if (tab === 'appearance') {
+      nextParams.delete('tab');
+    } else {
+      nextParams.set('tab', tab);
     }
+    const qs = nextParams.toString();
+    router.replace(qs ? `/settings?${qs}` : '/settings');
   };
   return (
     <PageTransition>

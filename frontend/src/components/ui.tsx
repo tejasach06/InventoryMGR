@@ -125,7 +125,17 @@ export function PageHeader({ title, context, eyebrow, description, breadcrumb, a
 }
 
 /* Alert */
-export function Alert({ children, tone = 'error' }: { children: ReactNode; tone?: 'error' | 'info' | 'success' }) {
+export function Alert({
+  children,
+  tone = 'error',
+  className,
+  ref,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement> & {
+  children: ReactNode;
+  tone?: 'error' | 'info' | 'success';
+  ref?: React.Ref<HTMLDivElement>;
+}) {
   const tones = {
     error: { bg: 'var(--color-criticality-critical-bg)', fg: 'var(--color-criticality-critical)', border: 'var(--color-criticality-critical)' },
     info: { bg: 'var(--color-environment-uat-bg)', fg: 'var(--color-environment-uat)', border: 'var(--color-environment-uat)' },
@@ -134,9 +144,11 @@ export function Alert({ children, tone = 'error' }: { children: ReactNode; tone?
   const t = tones[tone];
   return (
     <div
-      className="rounded-lg border p-4 text-sm"
+      ref={ref}
+      className={cn('rounded-lg border p-4 text-sm', className)}
       style={{ backgroundColor: t.bg, color: t.fg, borderColor: t.border } as React.CSSProperties}
       role="alert"
+      {...props}
     >
       {children}
     </div>

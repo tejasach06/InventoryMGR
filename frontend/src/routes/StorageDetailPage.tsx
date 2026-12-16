@@ -10,7 +10,7 @@ import { detailMessage } from '../api/core';
 import type { ArrayPayload, StorageArray, StorageVolume } from '../api/types';
 import {
   Alert, ConfirmDialog, PageHeader, PageTransition, Skeleton, Spinner, RemoveButton, UsageBar, cardClass, inputClass,
-  tableClass, tableBodyClass, tableCellClass, monoClass,
+  tableClass, tableBodyClass, tableCellClass, tableHeadClass, tableRowClass, tableWrapClass, monoClass,
   dangerButtonClass, primaryButtonClass, secondaryButtonClass, sectionTitleClass,
 } from '../components/ui';
 import { cn } from '../lib/classNames';
@@ -155,16 +155,16 @@ function VolumePanel({ volume, clusters, canEdit }: { volume: StorageVolume; clu
         </div>
         {delLun.isError && <Alert>{detailMessage(delLun.error)}</Alert>}
         {volume.luns.length === 0 ? <p className="mt-1 text-sm text-[var(--color-text-tertiary)]">No LUNs.</p> : (
-          <div className="mt-1 overflow-x-auto rounded-lg border border-[var(--color-border)]">
+          <div className={cn('mt-1', tableWrapClass)}>
             <table className={tableClass}>
               <thead>
-                <tr className="text-left text-[0.7rem] font-semibold uppercase tracking-[0.08em] text-[var(--color-text-tertiary)]">
+                <tr className={tableHeadClass}>
                   <th className={tableCellClass}>Name</th><th className={tableCellClass}>Size (GB)</th><th className={tableCellClass}>Cluster</th><th className={tableCellClass}>Target IQN</th><th className={tableCellClass}>Status</th><th className={tableCellClass} />
                 </tr>
               </thead>
               <tbody className={tableBodyClass}>
                 {volume.luns.map((l) => (
-                  <tr key={l.id} className="transition-colors hover:bg-[var(--color-accent)]/5">
+                  <tr key={l.id} className={tableRowClass}>
                     <td className={cn(tableCellClass, monoClass)}>{l.name}</td>
                     <td className={cn(tableCellClass, monoClass, 'tabular-nums')}>{l.size_gb}</td>
                     <td className={tableCellClass}>{l.cluster ?? '—'}</td>
@@ -200,16 +200,16 @@ function VolumePanel({ volume, clusters, canEdit }: { volume: StorageVolume; clu
         </div>
         {delShare.isError && <Alert>{detailMessage(delShare.error)}</Alert>}
         {volume.shares.length === 0 ? <p className="mt-1 text-sm text-[var(--color-text-tertiary)]">No shares.</p> : (
-          <div className="mt-1 overflow-x-auto rounded-lg border border-[var(--color-border)]">
+          <div className={cn('mt-1', tableWrapClass)}>
             <table className={tableClass}>
               <thead>
-                <tr className="text-left text-[0.7rem] font-semibold uppercase tracking-[0.08em] text-[var(--color-text-tertiary)]">
+                <tr className={tableHeadClass}>
                   <th className={tableCellClass}>Export path</th><th className={tableCellClass}>Used (GB)</th><th className={tableCellClass}>Allowed clients</th><th className={tableCellClass} />
                 </tr>
               </thead>
               <tbody className={tableBodyClass}>
                 {volume.shares.map((s) => (
-                  <tr key={s.id} className="transition-colors hover:bg-[var(--color-accent)]/5">
+                  <tr key={s.id} className={tableRowClass}>
                     <td className={cn(tableCellClass, monoClass)}>{s.export_path}</td>
                     <td className={cn(tableCellClass, monoClass, 'tabular-nums')}>{s.used_gb ?? '—'}</td>
                     <td className={tableCellClass}>{s.allowed_clients ?? '—'}</td>
@@ -282,7 +282,7 @@ export function StorageDetailPage() {
   const canDelete = canDeleteInfrastructure(user.role);
 
   const arrayQ = useQuery({ queryKey: ['array', id], queryFn: () => storageApi.getArray(id) });
-  const optionsQ = useQuery({ queryKey: ['dropdown-options'], queryFn: () => settingsApi.getDropdownOptions() });
+  const optionsQ = useQuery({ queryKey: ['settings', 'options'], queryFn: () => settingsApi.getDropdownOptions() });
   const array = arrayQ.data;
   const clusters = optionsQ.data?.cluster ?? [];
 

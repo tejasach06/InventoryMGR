@@ -3,7 +3,7 @@ pub(crate) mod http_client;
 use http_client::{Client, Upload, PASSWORD, SPEC, ZERO};
 use crate::common::Result;
 use serde_json::{json, Value};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 use sha2::{Digest, Sha256};
 fn id(value: Value) -> Result<String> { Ok(value["id"].as_str().ok_or("Response missing id")?.to_owned()) }
 fn ensure(ok: bool, message: &str) -> Result<()> { if ok { Ok(()) } else { Err(message.to_owned().into()) } }
@@ -151,8 +151,8 @@ fn run_isolated(binary: &Path, output: &Path, scratch: &Path, image: Option<&str
     container.create_db("parity_rust")?;
     let http_port = crate::common::free_port()?;
     let backups = scratch.join("rust/backups"); let pg_bin = scratch.join("rust/pg-bin"); fs::create_dir_all(&backups)?; fs::create_dir_all(&pg_bin)?; crate::common::install_bridge(&pg_bin)?;
-    let log = fs::File::create(output.join("rust.log"))?;
-    let mut backend = Backend(Command::new(binary.canonicalize()?).env("APP_ENV","test").env("DATABASE_URL",container.url("parity_rust")).env("JWT_SECRET", crate::common::token(32)).env("BACKUP_DIR",backups.canonicalize()?).env("HOST","127.0.0.1").env("PORT",http_port.to_string()).env("PG_BIN_DIR",pg_bin.canonicalize()?).env("PARITY_PG_CONTAINER",&container.name).env("PARITY_PG_URL","postgresql://postgres@127.0.0.1:5432/parity_rust").stdout(log.try_clone()?).stderr(log).spawn()?);
+    let env = container.bridge_env("parity_rust", http_port, &backups.canonicalize()?, &pg_bin.canonicalize()?);
+    let mut backend = Backend::spawn(&binary.canonicalize()?, &env, &output.join("rust.log"))?;
     crate::common::wait_ready(&mut backend.0, http_port)?;
     let mut client = Client::new(http_port)?;
     if let Err(error) = suite(&mut client) {

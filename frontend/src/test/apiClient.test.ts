@@ -7,8 +7,9 @@ import { dashboard as dashboardApi } from '../api/dashboard';
 import { backups as backupsApi } from '../api/backups';
 import { imports as importsApi } from '../api/imports';
 import { settings as settingsApi } from '../api/settings';
+import { storage as storageApi } from '../api/storage';
 import { auth as authApi } from '../api/auth';
-import { ApiError, apiRequest, detailMessage } from '../api/core';
+import { ApiError, apiBlob, apiRequest, detailMessage } from '../api/core';
 import type { VmPayload } from '../api/types';
 
 interface FakeResponseInit {
@@ -263,6 +264,77 @@ describe('apiRequest', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
     const lastCallInit = fetchMock.mock.calls[2][1];
     expect(headerValue(lastCallInit, 'X-CSRF-Token')).toBe('new');
+  });
+
+  it('does not call /auth/refresh on 401 from /auth/login, /auth/setup, or /auth/refresh', async () => {
+    for (const path of ['/auth/login', '/auth/setup', '/auth/refresh']) {
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValueOnce(fakeResponse({ status: 401, body: '{"detail":"Invalid credentials"}' }));
+      await expect(apiRequest(path, { method: 'POST', json: {} })).rejects.toMatchObject({ status: 401 });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('aborts stalled response body reads when timeoutMs expires', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementationOnce((_url: string, init: RequestInit) => Promise.resolve({
+        ok: true,
+        status: 200,
+        text: () => new Promise<string>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        }),
+      } as unknown as Response));
+
+      const pending = apiRequest('/vms', { timeoutMs: 25 });
+      const assertion = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      await vi.advanceTimersByTimeAsync(30);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('serializes json option and sets Content-Type', async () => {
+    fetchMock.mockResolvedValue(fakeResponse({ status: 200, body: '{}' }));
+    await apiRequest('/vms', { method: 'POST', json: { name: 'vm-1' } });
+    const [, init] = lastFetchCall();
+    expect(init.body).toBe('{"name":"vm-1"}');
+    expect(headerValue(init, 'Content-Type')).toBe('application/json');
+  });
+
+  it('apiBlob retries after a 401 refresh and returns blob with Content-Disposition', async () => {
+    const blob = new Blob(['id,name\n1,vm1'], { type: 'text/csv' });
+    fetchMock
+      .mockResolvedValueOnce(fakeResponse({ status: 401, body: '{"detail":"expired"}' }))
+      .mockResolvedValueOnce(fakeResponse({ status: 200, body: '{"ok":true}' }))
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'Content-Disposition': 'attachment; filename="vms.csv"' }),
+        blob: async () => blob,
+      } as unknown as Response);
+
+    const res = await apiBlob('/vms/export?all=true');
+    expect(res.contentDisposition).toBe('attachment; filename="vms.csv"');
+    expect(res.blob).toBe(blob);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('url-encodes path parameters in API wrappers', async () => {
+    fetchMock.mockResolvedValue(fakeResponse({ status: 200, body: '{}' }));
+    await vmsApi.getVm('a/b?c#d');
+    expect(lastFetchCall()[0]).toBe('/api/vms/a%2Fb%3Fc%23d');
+    await clustersApi.deleteNode('c/1', 'n/2');
+    expect(lastFetchCall()[0]).toBe('/api/clusters/c%2F1/nodes/n%2F2');
+    await storageApi.deleteLun('v/1', 'l/2');
+    expect(lastFetchCall()[0]).toBe('/api/storage/volumes/v%2F1/luns/l%2F2');
+    await authApi.deleteUser('u/1');
+    expect(lastFetchCall()[0]).toBe('/api/users/u%2F1');
+    await importsApi.commitImport('i/1');
+    expect(lastFetchCall()[0]).toBe('/api/imports/i%2F1/commit');
+    await settingsApi.getColumnPreferences('p/1');
+    expect(lastFetchCall()[0]).toBe('/api/user/preferences/p%2F1');
   });
 });
 

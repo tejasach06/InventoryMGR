@@ -3,15 +3,15 @@ import type { ClusterPayload, NodePayload, PhysicalCluster, PhysicalClusterListI
 
 export const clusters = {
   listClusters: () => apiRequest<PhysicalClusterListItem[]>('/clusters'),
-  getCluster: (id: string) => apiRequest<PhysicalCluster>(`/clusters/${id}`),
+  getCluster: (id: string) => apiRequest<PhysicalCluster>(`/clusters/${encodeURIComponent(id)}`),
   createCluster: (payload: ClusterPayload) =>
-    apiRequest<PhysicalCluster>('/clusters', { method: 'POST', body: JSON.stringify(payload) }),
+    apiRequest<PhysicalCluster>('/clusters', { method: 'POST', json: payload }),
   updateCluster: (id: string, payload: Partial<ClusterPayload>) =>
-    apiRequest<PhysicalCluster>(`/clusters/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
-  deleteCluster: (id: string) => apiRequest<null>(`/clusters/${id}`, { method: 'DELETE' }),
+    apiRequest<PhysicalCluster>(`/clusters/${encodeURIComponent(id)}`, { method: 'PATCH', json: payload }),
+  deleteCluster: (id: string) => apiRequest<null>(`/clusters/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   addNode: (clusterId: string, payload: NodePayload) =>
-    apiRequest<PhysicalNode>(`/clusters/${clusterId}/nodes`, { method: 'POST', body: JSON.stringify(payload) }),
+    apiRequest<PhysicalNode>(`/clusters/${encodeURIComponent(clusterId)}/nodes`, { method: 'POST', json: payload }),
   deleteNode: (clusterId: string, nodeId: string) =>
-    apiRequest<null>(`/clusters/${clusterId}/nodes/${nodeId}`, { method: 'DELETE' }),
+    apiRequest<null>(`/clusters/${encodeURIComponent(clusterId)}/nodes/${encodeURIComponent(nodeId)}`, { method: 'DELETE' }),
 };

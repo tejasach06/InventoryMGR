@@ -1,5 +1,6 @@
 services:
   db-test:
+    # shortcut: pin registry image by @sha256: digest once published and verified
     image: ghcr.io/tejasach06/inventorymgr-postgres:${IMAGE_TAG:-latest}
     build:
       context: ./postgres

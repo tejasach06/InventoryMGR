@@ -58,12 +58,7 @@ export function ThemeProvider({ children }: { children: ReactNode }): ReactEleme
   const [theme, setThemeState] = useState<ThemePreference>(DEFAULT_THEME);
   const [prefersDark, setPrefersDark] = useState(false);
   const [mounted, setMounted] = useState(false);
-  let pathname = '';
-  try {
-    pathname = usePathname?.() ?? (typeof window !== 'undefined' ? window.location.pathname : '');
-  } catch {
-    pathname = typeof window !== 'undefined' ? window.location.pathname : '';
-  }
+  const pathname = usePathname() ?? (typeof window !== 'undefined' ? window.location.pathname : '');
   const forceDark = pathname === '/login';
   const resolvedTheme = forceDark ? 'dark' : resolveThemePreference(theme, prefersDark);
 

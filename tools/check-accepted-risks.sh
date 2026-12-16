@@ -18,7 +18,7 @@ fi
 while IFS='|' read -r _ _ _ _ review_date _; do
   review_date="${review_date//[[:space:]]/}"
   [[ "$review_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
-  if [[ "$(date -u +%Y%m%d)" -gt "$(date -d "$review_date" +%Y%m%d)" ]]; then
+  if [[ "$(date -u +%Y%m%d)" -gt "${review_date//-/}" ]]; then
     echo "[FAIL] Risk review date $review_date has passed"
     FAILED=1
   fi

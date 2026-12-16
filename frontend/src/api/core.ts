@@ -50,18 +50,27 @@ function refreshSession(): Promise<boolean> {
   return refreshInFlight;
 }
 
-export async function apiRequest<T>(
+const SKIP_REFRESH_PREFIXES = ['/auth/login', '/auth/setup', '/auth/refresh'];
+
+export type ApiRequestOptions = RequestInit & {
+  timeoutMs?: number;
+  json?: unknown;
+};
+
+async function executeRequest<T>(
   path: string,
-  options: RequestInit & { timeoutMs?: number } = {},
+  options: ApiRequestOptions,
+  readBody: (response: Response) => Promise<T>,
   _retried = false
 ): Promise<T> {
-  const { timeoutMs = 10000, ...init } = options;
+  const { timeoutMs = 10000, json, ...init } = options;
   const method = (init.method ?? 'GET').toUpperCase();
   const headers = new Headers(init.headers);
+  const body = json !== undefined ? JSON.stringify(json) : init.body;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-  if (!(init.body instanceof FormData) && init.body !== undefined && !headers.has('Content-Type')) {
+  if (!(body instanceof FormData) && body !== undefined && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
@@ -73,31 +82,47 @@ export async function apiRequest<T>(
   try {
     const response = await fetch(`${API_PREFIX}${path}`, {
       ...init,
+      body,
       method,
       headers,
       credentials: 'include',
       signal: controller.signal,
     });
-    clearTimeout(timeoutId);
 
-    if (response.status === 401 && !_retried) {
+    if (response.status === 401 && !_retried && !SKIP_REFRESH_PREFIXES.some((prefix) => path.startsWith(prefix))) {
       if (await refreshSession()) {
-        return apiRequest<T>(path, options, true);
+        return executeRequest<T>(path, options, readBody, true);
       }
     }
-    const data = await parseResponse(response);
 
     if (!response.ok) {
+      const data = await parseResponse(response);
       const detail = typeof data === 'object' && data !== null && 'detail' in data
         ? (data as { detail: unknown }).detail : data;
       throw new ApiError(response.status, detail);
     }
 
-    return data as T;
-  } catch (error) {
+    return await readBody(response);
+  } finally {
     clearTimeout(timeoutId);
-    throw error;
   }
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: ApiRequestOptions = {}
+): Promise<T> {
+  return executeRequest(path, options, (response) => parseResponse(response) as Promise<T>);
+}
+
+export async function apiBlob(
+  path: string,
+  options: ApiRequestOptions = {}
+): Promise<{ blob: Blob; contentDisposition: string | null }> {
+  return executeRequest(path, options, async (response) => ({
+    blob: await response.blob(),
+    contentDisposition: response.headers.get('Content-Disposition'),
+  }));
 }
 
 export function detailMessage(error: unknown): string {

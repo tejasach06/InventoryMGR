@@ -76,6 +76,22 @@ pub fn run(binary: &str, args: &[String]) -> Result<ExitStatus> {
     }
 }
 
+fn barrier_targets(args: &[String]) -> (bool, bool) {
+    let mut has_live = false;
+    let mut has_staging = false;
+    for arg in args {
+        let target = arg.strip_prefix("--dbname=").or_else(|| arg.starts_with("postgresql://").then_some(arg.as_str()));
+        if let Some(url) = target {
+            if raw_path(url) == "/parity_restore" {
+                has_live = true;
+            } else {
+                has_staging = true;
+            }
+        }
+    }
+    (has_live, has_staging)
+}
+
 fn barrier(binary: &str, args: &[String], output: Option<&str>, phase: &str) -> Result<()> {
     let path = std::env::current_exe()?.with_file_name(format!("{binary}.barrier.json"));
     let contents = match std::fs::read(path) {
@@ -87,8 +103,7 @@ fn barrier(binary: &str, args: &[String], output: Option<&str>, phase: &str) -> 
     if config["phase"].as_str() != Some(phase) {
         return Ok(());
     }
-    let has_live = args.iter().any(|arg| arg.starts_with("--dbname=") && arg.ends_with("/parity_restore"));
-    let has_staging = args.iter().any(|arg| arg.starts_with("--dbname=") && !arg.ends_with("/parity_restore"));
+    let (has_live, has_staging) = barrier_targets(args);
     match config["scope"].as_str().unwrap_or("all") {
         "live" if !has_live => return Ok(()),
         "staging" if !has_staging => return Ok(()),
@@ -151,5 +166,23 @@ mod tests {
             assert!(!owned_database(&database, "123"));
         }
         assert!(!owned_database(&format!("/im_restore_123_{suffix}"), ""));
+    }
+
+    #[test]
+    fn barrier_targets_inspects_dbname_and_positional_urls() {
+        let live_restore = vec!["--dbname=postgresql://postgres@127.0.0.1:5432/parity_restore".into(), "in.dump".into()];
+        assert_eq!(barrier_targets(&live_restore), (true, false));
+
+        let staging_restore = vec!["--dbname=postgresql://postgres@127.0.0.1:5432/im_restore_123_abc".into(), "in.dump".into()];
+        assert_eq!(barrier_targets(&staging_restore), (false, true));
+
+        let live_dump = vec!["--file=out.dump".into(), "postgresql://postgres@127.0.0.1:5432/parity_restore".into()];
+        assert_eq!(barrier_targets(&live_dump), (true, false));
+
+        let staging_dump = vec!["--file=out.dump".into(), "postgresql://postgres@127.0.0.1:5432/im_restore_123_abc?sslmode=disable".into()];
+        assert_eq!(barrier_targets(&staging_dump), (false, true));
+
+        let unrelated = vec!["--file=out.dump".into()];
+        assert_eq!(barrier_targets(&unrelated), (false, false));
     }
 }

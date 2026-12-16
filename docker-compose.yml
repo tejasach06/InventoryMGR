@@ -1,12 +1,14 @@
 ---
 services:
   db:
-    # For registry deployments, pin by immutable @sha256:... digest.
-    image: ghcr.io/tejasach06/inventorymgr-postgres:${IMAGE_TAG:-0.1.0}
+    # shortcut: pin registry image by @sha256: digest once published and verified
+    image: ghcr.io/tejasach06/inventorymgr-postgres:${IMAGE_TAG:-v0.1.0}
     build:
       context: ./postgres
       dockerfile: Dockerfile
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-inventorymgr}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -27,14 +29,24 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
   backend:
-    image: ghcr.io/tejasach06/inventorymgr-backend:${IMAGE_TAG:-0.1.0}
+    # shortcut: pin registry image by @sha256: digest once published and verified
+    image: ghcr.io/tejasach06/inventorymgr-backend:${IMAGE_TAG:-v0.1.0}
     build:
       context: ./backend-rust
       dockerfile: Dockerfile
     restart: unless-stopped
     stop_grace_period: 30s
     userns_mode: "${USERNS_MODE:-keep-id:uid=1000,gid=1000}"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "${BIND_ADDR:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
     environment:
@@ -71,7 +83,8 @@ services:
         - action: rebuild
           path: backend-rust
   frontend:
-    image: ghcr.io/tejasach06/inventorymgr-frontend:${IMAGE_TAG:-0.1.0}
+    # shortcut: pin registry image by @sha256: digest once published and verified
+    image: ghcr.io/tejasach06/inventorymgr-frontend:${IMAGE_TAG:-v0.1.0}
     build:
       context: ./frontend
       dockerfile: Dockerfile
@@ -88,7 +101,6 @@ services:
     networks:
       - frontend_net
     environment:
-      INVENTORYMGR_API_URL: http://backend:8000
       CSRF_COOKIE_NAME: ${CSRF_COOKIE_NAME:-inventorymgr_csrf}
     depends_on:
       backend:

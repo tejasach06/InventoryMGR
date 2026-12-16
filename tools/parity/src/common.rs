@@ -126,6 +126,16 @@ impl Container {
             ("BACKUP_DIR".into(), backup.to_string_lossy().into_owned()),
         ])
     }
+
+    pub fn bridge_env(&self, db: &str, port: u16, backup: &Path, pg_bin: &Path) -> HashMap<String, String> {
+        let mut env = self.env(db, port, backup);
+        env.extend([
+            ("PG_BIN_DIR".into(), pg_bin.to_string_lossy().into_owned()),
+            ("PARITY_PG_CONTAINER".into(), self.name.clone()),
+            ("PARITY_PG_URL".into(), format!("postgresql://postgres@127.0.0.1:5432/{db}")),
+        ]);
+        env
+    }
 }
 
 impl Drop for Container {
@@ -139,8 +149,11 @@ pub struct Process(pub Child);
 
 impl Process {
     pub fn spawn(binary: &Path, env: &HashMap<String, String>, log: &Path) -> Result<Self> {
-        let output = File::create(log)?;
-        Ok(Self(Command::new(binary).envs(env).current_dir(root()).stdout(output.try_clone()?).stderr(output).spawn()?))
+        Self::spawn_with_log(binary, env, &File::create(log)?)
+    }
+
+    pub fn spawn_with_log(binary: &Path, env: &HashMap<String, String>, log: &File) -> Result<Self> {
+        Ok(Self(Command::new(binary).envs(env).current_dir(root()).stdout(log.try_clone()?).stderr(log.try_clone()?).spawn()?))
     }
 
     pub fn terminate(&mut self) -> Result<()> {

@@ -9,8 +9,8 @@ export const imports = {
     return apiRequest<ImportBatch>('/imports/preview', { method: 'POST', body });
   },
   commitImport: (id: string, confirmDecommission = false) =>
-    apiRequest<CommitResult>(`/imports/${id}/commit`, {
+    apiRequest<CommitResult>(`/imports/${encodeURIComponent(id)}/commit`, {
       method: 'POST',
-      body: JSON.stringify({ confirm_decommission: confirmDecommission }),
+      json: { confirm_decommission: confirmDecommission },
     }),
 };

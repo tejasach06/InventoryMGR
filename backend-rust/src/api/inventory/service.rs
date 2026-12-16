@@ -5,10 +5,24 @@ use serde_json::{json,Value};
 use sqlx::{PgConnection,PgPool};
 use uuid::Uuid;
 
-pub fn db_error(e:sqlx::Error)->ApiError {
-    if let Some(db)=e.as_database_error(){
-        if db.code().as_deref()==Some("23505"){return ApiError::new(StatusCode::CONFLICT,if db.constraint()==Some("uq_vm_applications_vm_app"){"Application already linked to this VM"}else{"VM identity already exists"});}
-        if [Some("23502"),Some("23514"),Some("22P02"),Some("22001")].contains(&db.code().as_deref()){return ApiError::invalid(db.message());}
+pub fn db_error(e: sqlx::Error) -> ApiError {
+    if let Some(db) = e.as_database_error() {
+        let code = db.code();
+        if code.as_deref() == Some("23505") {
+            let msg = match db.constraint() {
+                Some("uq_vm_applications_vm_app") => "Application already linked to this VM",
+                Some("uq_vm_ip_mappings_pair") => "IP mapping pair already exists",
+                Some("uq_dropdown_category_value") => "Dropdown option already exists",
+                Some("users_email_key") => "Email already exists",
+                Some(c) if c.starts_with("uq_vms_") => "VM identity already exists",
+                _ => "Resource already exists",
+            };
+            return ApiError::new(StatusCode::CONFLICT, msg);
+        }
+        if matches!(code.as_deref(), Some("23502" | "23514" | "22P02" | "22001")) {
+            tracing::warn!(code = ?code.as_deref(), constraint = ?db.constraint(), detail = %db.message(), "Database validation error");
+            return ApiError::invalid("Invalid input value");
+        }
     }
     ApiError::internal(e.to_string())
 }
@@ -300,7 +314,23 @@ pub(crate) async fn insert_audit_entry(conn:&mut PgConnection,vm_id:Uuid,user_id
  Ok(())
 }
 pub async fn audit(conn:&mut PgConnection,id:Uuid,user:Uuid,old:&Value,new:&Value)->Result<(),ApiError>{for field in VM.fields.split_whitespace(){if old.get(field)!=new.get(field){insert_audit_entry(conn,id,user,field,old.get(field),new.get(field)).await?;}}Ok(())}
-pub async fn mutate_vm(pool:&PgPool,id:Option<Uuid>,payload:Value,user:Uuid)->Result<Value,ApiError>{
+pub fn merge_tags(existing: &Value, adds: &[String], removes: &[String]) -> Value {
+ let mut tags: Vec<String> = existing
+  .as_array()
+  .into_iter()
+  .flatten()
+  .filter_map(Value::as_str)
+  .filter(|t| !removes.iter().any(|r| r.eq_ignore_ascii_case(t)))
+  .map(str::to_owned)
+  .collect();
+ for t in adds {
+  if !tags.iter().any(|e| e.eq_ignore_ascii_case(t)) {
+   tags.push(t.clone());
+  }
+ }
+ json!(tags)
+}
+pub async fn mutate_vm(pool:&PgPool,id:Option<Uuid>,mut payload:Value,user:Uuid,tag_ops:Option<(&[String],&[String])>)->Result<Value,ApiError>{
  validate_vm_request(&payload,id.is_none())?;
  let mut tx=pool.begin().await.map_err(db_error)?;
  let old=if let Some(id)=id{
@@ -311,6 +341,12 @@ pub async fn mutate_vm(pool:&PgPool,id:Option<Uuid>,payload:Value,user:Uuid)->Re
    .await
    .map_err(db_error)?
    .ok_or_else(|| ApiError::not_found(VM.missing))?;
+
+  if let Some((adds, removes)) = tag_ops {
+   if !adds.is_empty() || !removes.is_empty() {
+    payload["tags"] = merge_tags(&old_row["tags"], adds, removes);
+   }
+  }
 
   if payload.get("ip_mappings").is_some() {
    let current_nets = children(&mut tx, NETWORK, id).await?;
@@ -543,5 +579,23 @@ pub async fn detail(conn:&mut PgConnection,r:Resource,id:Uuid)->Result<Value,Api
   let api_err = vm_deletion_db_error(other_err);
   assert_eq!(api_err.status, StatusCode::INTERNAL_SERVER_ERROR);
   assert_eq!(api_err.message, VM_DELETION_FAILED);
+ }
+ #[test]fn merge_tags_adds_and_removes_case_insensitively(){
+  let existing = json!(["Prod", "Web", "Legacy"]);
+  let merged = merge_tags(&existing, &["prod".into(), "db".into()], &["LEGACY".into()]);
+  assert_eq!(merged, json!(["Prod", "Web", "db"]));
+ }
+ #[test]fn db_error_hides_raw_message_on_validation_codes(){
+  for code in ["23502", "23514", "22P02", "22001"] {
+   let err = sqlx::Error::Database(Box::new(MockDbError(code)));
+   let api_err = db_error(err);
+   assert_eq!(api_err.status, StatusCode::UNPROCESSABLE_ENTITY);
+   assert_eq!(api_err.message, "Invalid input value");
+   assert!(!api_err.message.contains("mock"));
+  }
+  let uniq = sqlx::Error::Database(Box::new(MockDbError("23505")));
+  let api_err = db_error(uniq);
+  assert_eq!(api_err.status, StatusCode::CONFLICT);
+  assert_eq!(api_err.message, "Resource already exists");
  }
 }

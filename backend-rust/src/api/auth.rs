@@ -203,6 +203,9 @@ async fn login(
     let email = auth::email(&payload.email)?;
     rate(&state, String::new(), "login-ingress", 300)?;
     rate(&state, email.clone(), "login", 10)?;
+    if payload.password.is_empty() {
+        return Err(ApiError::unauthorized("Invalid email or password"));
+    }
     let local = sqlx::query_as::<_, User>("SELECT * FROM users WHERE email=$1")
         .bind(&email)
         .fetch_optional(&state.pool)
@@ -221,6 +224,7 @@ async fn login(
             if let Some(config) = ldap::config(&state.pool).await?.filter(|c| c.enabled) {
                 rate(&state, ldap::lookup_filter(&config, &email), "ldap-login", 10)?;
                 if payload.password.is_empty() {
+                    dummy_verify(&payload.password);
                     None
                 } else if let Ok(Some(entry)) =
                     ldap::resolve(&config, &state.settings, &email).await

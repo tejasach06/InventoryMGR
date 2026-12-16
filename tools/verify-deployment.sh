@@ -5,10 +5,11 @@ umask 077
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
 TARGET=${DEPLOY_VERIFY_TARGET:-tejas@192.168.0.21}
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+SSH=(ssh "${SSH_OPTS[@]}")
 RUN_LABEL=inventorymgr.verification.run
-# Must equal tools/parity/migration_head.txt; remote worker has no repo checkout.
-MIGRATION_HEAD=0029
+# Read from tools/parity/migration_head.txt in controller(); remote worker loads it via images.env.
+MIGRATION_HEAD=
 PHASE=preflight
 WORK=
 ROOT=
@@ -226,7 +227,7 @@ cleanup_mode() {
         fi
     done
     for entry in "${OWNED_FILES[@]}"; do
-        path=${entry%%:*}; expected=${entry#*:}
+        path=${entry%%|*}; expected=${entry#*|}
         if [[ -f $path ]]; then
             current=$(sha256sum "$path"); current=${current%% *}
             if [[ $current == "$expected" ]]; then rm -- "$path"; else cleanup_problem "Staged file changed: $path"; fi
@@ -520,8 +521,8 @@ run_quadlet() {
     mkdir "$HOME/inventorymgr-backups"; BACKUP_OWNED=1
     BACKUP_ID=$(stat -c '%d:%i' "$HOME/inventorymgr-backups")
     record directory "$HOME/inventorymgr-backups" "$BACKUP_ID"
-    podman unshare chown 1000:1000 "$HOME/inventorymgr-backups"
-    bounded 30s podman run --rm --pull=never --network none --entrypoint /bin/sh \
+    # Backend unit runs with UserNS=keep-id:uid=1000,gid=1000, so the host-owned dir is writable as-is.
+    bounded 30s podman run --rm --pull=never --network none --userns keep-id:uid=1000,gid=1000 --entrypoint /bin/sh \
         -v "$HOME/inventorymgr-backups:/probe:Z" "$BACKEND_TAG" -c 'test "$(id -u)" = 1000 && touch /probe/.write-probe && rm /probe/.write-probe'
     for name in postgres backend frontend; do
         path=localhost/inventorymgr-$name:latest
@@ -547,7 +548,7 @@ run_quadlet() {
         [[ ! -e $name && ! -L $name ]] || fail "Quadlet source collision: $name"
         sum=$(sha256sum "$path"); sum=${sum%% *}
         cp --no-clobber "$path" "$name"
-        OWNED_FILES+=("$name:$sum"); record file "$name" "$sum"
+        OWNED_FILES+=("$name|$sum"); record file "$name" "$sum"
     done
     bounded 30s systemctl --user daemon-reload
     phase quadlet-start 'Starting systemd units with explicit readiness gates'
@@ -661,6 +662,8 @@ controller() {
     ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
     cd "$ROOT"
     local tool
+    MIGRATION_HEAD=$(tr -d '[:space:]' < "$ROOT/tools/parity/migration_head.txt")
+    [[ -n $MIGRATION_HEAD ]] || fail 'Missing migration head in tools/parity/migration_head.txt'
     mkdir -p "$ROOT/.audit"
     if (( LOCAL )); then
         for tool in podman timeout git jq node openssl sha256sum; do need "$tool"; done
@@ -717,7 +720,7 @@ controller() {
     cp -r "$ROOT/quadlet" "$WORK/stage/quadlet"
     # Per-run private CA and server certificate, never the operator's own; DB_CERT_DIR substitutes an existing set.
     if [[ -n ${DB_CERT_DIR:-} ]]; then cp -r "$DB_CERT_DIR" "$WORK/stage/certs"; else bash "$ROOT/tools/gen-db-certs.sh" "$WORK/stage/certs" > /dev/null; fi
-    for tool in BACKEND BACKEND_TAG COMPOSE_FRONTEND COMPOSE_TAG QUADLET_FRONTEND QUADLET_TAG DB_IMAGE DB_TAG; do
+    for tool in BACKEND BACKEND_TAG COMPOSE_FRONTEND COMPOSE_TAG QUADLET_FRONTEND QUADLET_TAG DB_IMAGE DB_TAG MIGRATION_HEAD; do
         printf '%s=%q\n' "$tool" "${!tool}" >> "$WORK/stage/images.env"
     done
     cp "$WORK/stage/images.env" "$WORK/image-identities.env"
@@ -739,7 +742,7 @@ controller() {
     [[ $remote_home == /home/tejas ]] || fail "Unexpected remote home: $remote_home"
     REMOTE=$remote_home/.local/state/inventorymgr-deployment-verification/$RUN
     bounded 30s "${SSH[@]}" "$TARGET" "umask 077; mkdir -p '$remote_home/.local/state/inventorymgr-deployment-verification'; mkdir '$REMOTE'"
-    bounded 600s scp -q -o BatchMode=yes -o ConnectTimeout=10 "$WORK/images.tar" "$WORK/inputs.tar" "$TARGET:$REMOTE/"
+    bounded 600s scp -q "${SSH_OPTS[@]}" "$WORK/images.tar" "$WORK/inputs.tar" "$TARGET:$REMOTE/"
     bounded 30s "${SSH[@]}" "$TARGET" "tar -xf '$REMOTE/inputs.tar' -C '$REMOTE'; rm '$REMOTE/inputs.tar'"
     phase deploy "Verifying $MODE on Aspire"
     "${SSH[@]}" "$TARGET" "cd '$REMOTE' && bash worker.sh --worker '$RUN' '$MODE' '$REMOTE'" > "$WORK/worker.log" 2>&1
