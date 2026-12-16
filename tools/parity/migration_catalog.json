@@ -443,24 +443,6 @@
     },
     {
       "column_default": null,
-      "column_name": "created_at",
-      "data_type": "timestamp with time zone",
-      "is_nullable": "NO",
-      "ordinal_position": 4,
-      "table_name": "dropdown_options",
-      "udt_name": "timestamptz"
-    },
-    {
-      "column_default": null,
-      "column_name": "updated_at",
-      "data_type": "timestamp with time zone",
-      "is_nullable": "NO",
-      "ordinal_position": 5,
-      "table_name": "dropdown_options",
-      "udt_name": "timestamptz"
-    },
-    {
-      "column_default": null,
       "column_name": "family",
       "data_type": "USER-DEFINED",
       "is_nullable": "YES",
@@ -2131,11 +2113,6 @@
       "table_name": "dropdown_options"
     },
     {
-      "conname": "dropdown_options_created_at_not_null",
-      "definition": "NOT NULL created_at",
-      "table_name": "dropdown_options"
-    },
-    {
       "conname": "dropdown_options_id_not_null",
       "definition": "NOT NULL id",
       "table_name": "dropdown_options"
@@ -2143,11 +2120,6 @@
     {
       "conname": "dropdown_options_pkey",
       "definition": "PRIMARY KEY (id)",
-      "table_name": "dropdown_options"
-    },
-    {
-      "conname": "dropdown_options_updated_at_not_null",
-      "definition": "NOT NULL updated_at",
       "table_name": "dropdown_options"
     },
     {
@@ -3273,11 +3245,6 @@
       "indexdef": "CREATE UNIQUE INDEX storage_volumes_pkey ON public.storage_volumes USING btree (id)",
       "indexname": "storage_volumes_pkey",
       "tablename": "storage_volumes"
-    },
-    {
-      "indexdef": "CREATE INDEX ix_users_email ON public.users USING btree (email)",
-      "indexname": "ix_users_email",
-      "tablename": "users"
     },
     {
       "indexdef": "CREATE UNIQUE INDEX users_email_key ON public.users USING btree (email)",

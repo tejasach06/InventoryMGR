@@ -2,41 +2,24 @@
 
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Drawer, labelClass, secondaryButtonClass } from '../ui';
+import { Drawer, labelClass, primaryButtonClass, secondaryButtonClass } from '../ui';
 import { FuzzyMultiSelect } from '../FuzzyMultiSelect';
 import { SegmentedControl } from '../SegmentedControl';
 import { cn } from '../../lib/classNames';
 import type { Filters } from '../../lib/inventoryFilters';
 import {
+  activeFilterCount,
   advancedFilterConfig,
   advancedFilterLabels,
+  coreFilters,
   coreFilterTypes,
   dynamicFetchers,
+  emptyFilterState,
   filterGroups,
   type AdvancedFilterName,
   type CoreFilterName,
   type DynamicFilterName,
 } from './filterConfig';
-
-const coreFilterNamesInDrawer: readonly string[] = ['status', 'platform', 'criticality'];
-
-const applyButtonClass =
-  'inline-flex items-center gap-2 justify-center rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-on-accent)] transition-colors duration-150 hover:bg-[var(--color-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-[var(--color-surface)]';
-
-function countSelections(filters: Filters): number {
-  return (Object.keys(filters) as (keyof Filters)[])
-    .filter((name) => name !== 'q')
-    .reduce((total, name) => total + filters[name].length, 0);
-}
-
-/** Zeroes every filter except the free-text query, which the card owns. */
-function clearFacets(current: Filters): Filters {
-  const cleared = { ...current };
-  (Object.keys(cleared) as (keyof Filters)[]).forEach((name) => {
-    if (name !== 'q') cleared[name] = [];
-  });
-  return cleared;
-}
 
 export function FilterDrawer({
   open,
@@ -94,7 +77,7 @@ export function FilterDrawer({
     const label = advancedFilterLabels[name];
     const values = staged[name] ?? [];
 
-    if (coreFilterNamesInDrawer.includes(name) && config.kind === 'multiSelect') {
+    if ((coreFilters as readonly string[]).includes(name) && config.kind === 'multiSelect') {
       return (
         <div key={name} className="space-y-2">
           <span className={labelClass}>{label}</span>
@@ -181,7 +164,7 @@ export function FilterDrawer({
           <button
             type="button"
             className={cn(secondaryButtonClass, 'text-xs')}
-            onClick={() => setStaged(clearFacets(staged))}
+            onClick={() => setStaged({ ...emptyFilterState, q: staged.q })}
           >
             Clear all
           </button>
@@ -189,8 +172,8 @@ export function FilterDrawer({
             <button type="button" className={secondaryButtonClass} onClick={handleCancel}>
               Cancel
             </button>
-            <button type="button" className={applyButtonClass} onClick={handleApply}>
-              Apply ({countSelections(staged)})
+            <button type="button" className={primaryButtonClass} onClick={handleApply}>
+              Apply ({activeFilterCount(staged)})
             </button>
           </div>
         </div>

@@ -5,8 +5,10 @@ const SCHEMA: &str = concat!(
     include_str!("../../migrations/0001_inventory_schema.sql"),
     "\n",
     include_str!("../../migrations/0028_vm_networks_ip_address_role.sql"),
+    "\n",
+    include_str!("../../migrations/0029_drop_redundant_users_email_index_and_dropdown_timestamps.sql"),
 );
-const HEAD: &str = "0028";
+const HEAD: &str = "0029";
 pub async fn create_pool(database_url: &str) -> Result<PgPool, sqlx::Error> {
     PgPoolOptions::new()
         .max_connections(20)

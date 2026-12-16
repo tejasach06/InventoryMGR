@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 use crate::api::deps::{AppState, ApiError, Viewer, Csrf};
 use super::{db_error, setting};
-use crate::api::inventory::export::csv_text;
+use crate::api::inventory::export::write_csv;
 use crate::api::inventory_alerts::{INVENTORY, RUNNING, duplicate_ip_networks, duplicate_ip_predicate};
 const REPORTS: &[(&str, &str)] = &[
     ("linux", "v.os_family='linux'"), ("windows", "v.os_family='windows'"),
@@ -38,10 +38,8 @@ fn cell(value: &Value) -> String {
     match value { Value::Null => String::new(), Value::String(s) => s.clone(), Value::Bool(b) => if *b { "True".into() } else { "False".into() }, other => other.to_string() }
 }
 fn report_csv(rows: &[Value]) -> Result<Vec<u8>, ApiError> {
-    let mut writer=csv::WriterBuilder::new().terminator(csv::Terminator::CRLF).from_writer(Vec::new());
-    writer.write_record(CSV_COLUMNS).map_err(|e|ApiError::internal(e.to_string()))?;
-    for row in rows {
-        let cells = CSV_COLUMNS.iter().map(|col| match *col {
+    write_csv(CSV_COLUMNS, rows.iter().map(|row| {
+        CSV_COLUMNS.iter().map(move |col| match *col {
             "tags" => row[*col].as_array().map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(",")).unwrap_or_default(),
             "virtual_hosts" => match row[*col].as_array() {
                 Some(arr) if !arr.is_empty() => serde_json::to_string(arr).unwrap_or_default(),
@@ -49,10 +47,8 @@ fn report_csv(rows: &[Value]) -> Result<Vec<u8>, ApiError> {
             },
             "monitoring_enabled"|"pmp_enabled" => if row[*col].as_bool().unwrap_or(false) { "Yes".into() } else { "No".into() },
             _ => cell(&row[*col]),
-        }).map(csv_text);
-        writer.write_record(cells).map_err(|e|ApiError::internal(e.to_string()))?;
-    }
-    writer.into_inner().map_err(|e|ApiError::internal(e.to_string()))
+        })
+    }))
 }
 pub async fn report(State(state): State<AppState>, _: Viewer, Path(name): Path<String>, Query(format): Query<Format>) -> Result<Response, ApiError> {
     if format.format != "csv" { return Err(ApiError::validation(vec![json!({"type":"string_pattern_mismatch","loc":["query","format"],"msg":"String should match pattern '^csv$'","input":format.format,"ctx":{"pattern":"^csv$"}})])); }

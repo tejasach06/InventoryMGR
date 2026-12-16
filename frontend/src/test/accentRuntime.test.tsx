@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 import '@testing-library/jest-dom/vitest';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ import { AccentProvider, useAccent, useAccentSync } from '../components/AccentPr
 import { ThemeProvider } from '../components/ThemeProvider';
 import { ACCENT_STORAGE_KEY, AccentId, accentVars } from '../lib/accentPresets';
 import { settings as settingsApi } from '../api/settings';
+import { createTestQueryClient } from './utils';
 
 afterEach(() => {
   cleanup();
@@ -29,7 +30,7 @@ function AccentProbe(): ReactElement {
 }
 
 function renderAccentProvider() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = createTestQueryClient();
   return render(
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>

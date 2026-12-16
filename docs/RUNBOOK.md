@@ -82,7 +82,7 @@ Starting with schema revision `0027`, the foreign key constraint `audit_log_vm_i
 
 The native migrator in `backend-rust/src/db/mod.rs` executes the embedded revision chain in `backend-rust/migrations/0001_inventory_schema.sql` through SQLx.
 Startup uses a PostgreSQL advisory lock. Empty databases receive the full chain.
-Recognized historical Alembic revisions receive the remaining upgrades through head `0028`.
+Recognized historical Alembic revisions receive the remaining upgrades through head `0029`.
 Schema revision `0027` drops `audit_log_vm_id_fkey` to preserve audit records on VM deletion, and adds the `vm_deletion_receipts` table for idempotent retry tracking.
 
 `alembic_version.version_num` remains the revision ledger.
@@ -147,7 +147,7 @@ Both `template` and `backup` tags exclude VMs from alert predicates, regardless 
 | Frontend returns 502 | Confirm backend health and the `INVENTORYMGR_API_URL` network address. |
 | LDAP login fails | Inspect the admin-only LDAP settings and confirm that the bind credential decrypts: values saved by this release need the same `ENCRYPTION_KEY`; an older unprefixed value needs the original `JWT_SECRET` until the LDAP settings are saved once. |
 | Settings endpoint returns 403 | These endpoints require an administrator. |
-| Migration drift | Compare `alembic_version` with head `0028`. Test repair on an isolated copy before touching live data. |
+| Migration drift | Compare `alembic_version` with head `0029`. Test repair on an isolated copy before touching live data. |
 | Backup filename rejected | Keep the generated archive name. Only the documented timestamp, label, optional UUID suffix, and `.dump` extension are allowed. |
 | Access blocked after restore failure | Check restore and invalidation errors before restarting. Confirm database integrity and session-generation persistence before reopening access. |
 
@@ -252,7 +252,7 @@ cleanup all succeed. Build limits are 30 minutes per image, startup limits are
 15-second limits and retain at most 100 lines / 5 MiB per stream. Secrets are
 generated per run and redacted from diagnostic output.
 
-Checks include PostgreSQL revision `0028`, PostgreSQL 18 clients, application
+Checks include PostgreSQL revision `0029`, PostgreSQL 18 clients, application
 UID 1000, actual running image IDs, direct health, and 60 seconds of healthy
 service state without unexpected restarts. After each readiness gate the
 database TLS checks run: an `openssl s_client -starttls postgres -groups

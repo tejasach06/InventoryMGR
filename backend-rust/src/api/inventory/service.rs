@@ -188,6 +188,29 @@ pub async fn audit_ip_mappings(
  Ok(())
 }
 
+pub(crate) fn resolve_ip_role<T: Copy>(
+ map: &std::collections::HashMap<String, Vec<(&str, T)>>,
+ norm_ip: &str,
+ raw_ip: &str,
+ expected_role: &str,
+ missing_prefix: &str,
+) -> Result<T, String> {
+ match map.get(norm_ip) {
+  None => Err(format!("{missing_prefix} '{raw_ip}' does not match any network entry on this VM")),
+  Some(entries) => {
+   let matching: Vec<_> = entries.iter().filter(|(role, _)| *role == expected_role).collect();
+   if matching.is_empty() {
+    let actual = entries[0].0;
+    Err(format!("Network entry '{raw_ip}' has role '{actual}', expected '{expected_role}'"))
+   } else if matching.len() > 1 {
+    Err(format!("Ambiguous {expected_role} address '{raw_ip}'; multiple matching network entries found"))
+   } else {
+    Ok(matching[0].1)
+   }
+  }
+ }
+}
+
 pub async fn apply_ip_mappings(conn: &mut PgConnection, vm_id: Uuid, mappings: &[Value]) -> Result<(), ApiError> {
  let networks: Vec<NetworkRow> = sqlx::query_as(
   "SELECT id, ip_address, role::text FROM vm_networks WHERE vm_id = $1"
@@ -213,73 +236,22 @@ pub async fn apply_ip_mappings(conn: &mut PgConnection, vm_id: Uuid, mappings: &
   let pub_norm = crate::core::ip_utils::normalize_ip(pub_raw).to_string();
   let priv_norm = crate::core::ip_utils::normalize_ip(priv_raw).to_string();
 
-  let mut pub_id = None;
-  let pub_entries = ip_to_networks.get(&pub_norm);
-  match pub_entries {
-   None => {
-    errors.push(issue(
-     vec![json!("body"), json!("ip_mappings"), json!(index), json!("public_ip")],
-     "value_error",
-     format!("Address '{pub_raw}' does not match any network entry on this VM"),
-     &item["public_ip"],
-    ));
-   }
-   Some(entries) => {
-    let pub_roles: Vec<_> = entries.iter().filter(|(role, _)| *role == "public").collect();
-    if pub_roles.is_empty() {
-     let actual = entries[0].0;
+  let mut resolve = |norm: &str, raw: &str, role: &str, field: &str| {
+   match resolve_ip_role(&ip_to_networks, norm, raw, role, "Address") {
+    Ok(id) => Some(id),
+    Err(msg) => {
      errors.push(issue(
-      vec![json!("body"), json!("ip_mappings"), json!(index), json!("public_ip")],
+      vec![json!("body"), json!("ip_mappings"), json!(index), json!(field)],
       "value_error",
-      format!("Network entry '{pub_raw}' has role '{actual}', expected 'public'"),
-      &item["public_ip"],
+      msg,
+      &item[field],
      ));
-    } else if pub_roles.len() > 1 {
-     errors.push(issue(
-      vec![json!("body"), json!("ip_mappings"), json!(index), json!("public_ip")],
-      "value_error",
-      format!("Ambiguous public address '{pub_raw}'; multiple matching network entries found"),
-      &item["public_ip"],
-     ));
-    } else {
-     pub_id = Some(pub_roles[0].1);
+     None
     }
    }
-  }
-
-  let mut priv_id = None;
-  let priv_entries = ip_to_networks.get(&priv_norm);
-  match priv_entries {
-   None => {
-    errors.push(issue(
-     vec![json!("body"), json!("ip_mappings"), json!(index), json!("private_ip")],
-     "value_error",
-     format!("Address '{priv_raw}' does not match any network entry on this VM"),
-     &item["private_ip"],
-    ));
-   }
-   Some(entries) => {
-    let priv_roles: Vec<_> = entries.iter().filter(|(role, _)| *role == "private").collect();
-    if priv_roles.is_empty() {
-     let actual = entries[0].0;
-     errors.push(issue(
-      vec![json!("body"), json!("ip_mappings"), json!(index), json!("private_ip")],
-      "value_error",
-      format!("Network entry '{priv_raw}' has role '{actual}', expected 'private'"),
-      &item["private_ip"],
-     ));
-    } else if priv_roles.len() > 1 {
-     errors.push(issue(
-      vec![json!("body"), json!("ip_mappings"), json!(index), json!("private_ip")],
-      "value_error",
-      format!("Ambiguous private address '{priv_raw}'; multiple matching network entries found"),
-      &item["private_ip"],
-     ));
-    } else {
-     priv_id = Some(priv_roles[0].1);
-    }
-   }
-  }
+  };
+  let pub_id = resolve(&pub_norm, pub_raw, "public", "public_ip");
+  let priv_id = resolve(&priv_norm, priv_raw, "private", "private_ip");
 
   if let (Some(pub_id), Some(priv_id)) = (pub_id, priv_id) {
    if seen.insert((pub_id, priv_id)) {
@@ -321,7 +293,13 @@ pub async fn parent_list(conn:&mut PgConnection,r:Resource)->Result<Vec<Value>,A
  let mut rows:Vec<Value>=sqlx::query_scalar(sql).fetch_all(&mut *conn).await.map_err(db_error)?;
  if r.table=="storage_arrays"{let warn=warn_pct(conn).await?;for row in &mut rows{capacity(row,"used_capacity_gb","total_capacity_gb",warn);}}Ok(rows)
 }
-pub async fn audit(conn:&mut PgConnection,id:Uuid,user:Uuid,old:&Value,new:&Value)->Result<(),ApiError>{for field in VM.fields.split_whitespace(){if old.get(field)!=new.get(field){let stringify=|v:Option<&Value>|v.filter(|v|!v.is_null()).map(|v|match v{Value::String(s)=>s.clone(),Value::Bool(b)=>if *b{"True".into()}else{"False".into()},Value::Array(a)=>format!("[{}]",a.iter().map(|v|match v{Value::String(s)=>format!("\'{}\'",s.replace("\\","\\\\").replace("\'","\\\'")),_=>v.to_string()}).collect::<Vec<_>>().join(", ")),_=>v.to_string()});sqlx::query("INSERT INTO audit_log(id,vm_id,user_id,field_name,old_value,new_value,changed_at) VALUES($1,$2,$3,$4,$5,$6,now())").bind(Uuid::new_v4()).bind(id).bind(user).bind(field).bind(stringify(old.get(field))).bind(stringify(new.get(field))).execute(&mut *conn).await.map_err(db_error)?;}}Ok(())}
+fn python_value(value:&Value,in_list:bool)->Option<String>{match value{Value::Null=>None,Value::String(s)=>Some(if in_list{format!("'{}'",s.replace('\\',"\\\\").replace('\'',"\\'"))}else{s.clone()}),Value::Bool(b)=>Some(if *b{"True".into()}else{"False".into()}),Value::Array(items)=>Some(format!("[{}]",items.iter().map(|item|python_value(item,true).unwrap_or_else(||"None".into())).collect::<Vec<_>>().join(", "))),_=>Some(value.to_string())}}
+pub(crate) async fn insert_audit_entry(conn:&mut PgConnection,vm_id:Uuid,user_id:Uuid,field:&str,old:Option<&Value>,new:Option<&Value>)->Result<(),ApiError>{
+ let stringify=|v:Option<&Value>|v.and_then(|val|python_value(val,false));
+ sqlx::query("INSERT INTO audit_log(id,vm_id,user_id,field_name,old_value,new_value,changed_at) VALUES($1,$2,$3,$4,$5,$6,now())").bind(Uuid::new_v4()).bind(vm_id).bind(user_id).bind(field).bind(stringify(old)).bind(stringify(new)).execute(&mut *conn).await.map_err(db_error)?;
+ Ok(())
+}
+pub async fn audit(conn:&mut PgConnection,id:Uuid,user:Uuid,old:&Value,new:&Value)->Result<(),ApiError>{for field in VM.fields.split_whitespace(){if old.get(field)!=new.get(field){insert_audit_entry(conn,id,user,field,old.get(field),new.get(field)).await?;}}Ok(())}
 pub async fn mutate_vm(pool:&PgPool,id:Option<Uuid>,payload:Value,user:Uuid)->Result<Value,ApiError>{
  validate_vm_request(&payload,id.is_none())?;
  let mut tx=pool.begin().await.map_err(db_error)?;

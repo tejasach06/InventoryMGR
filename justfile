@@ -195,3 +195,4 @@ audit:
 	(cd frontend && pnpm run typecheck)
 	echo "=== Accepted risks check ==="
 	bash tools/check-accepted-risks.sh
+	node tools/compose-self-check.mjs

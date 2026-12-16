@@ -2,7 +2,7 @@
 
 import { RefObject, useEffect, useRef } from 'react';
 
-export interface OverlayFocusOptions {
+interface OverlayFocusOptions {
   open: boolean;
   onClose: () => void;
   containerRef: RefObject<HTMLElement | null>;

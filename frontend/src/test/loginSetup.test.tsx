@@ -2,10 +2,11 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LoginPage } from '../routes/LoginPage';
 import { ThemeProvider } from '../components/ThemeProvider';
+import { createTestQueryClient } from './utils';
 
 const { replaceMock, setupStatusMock, setupAdminMock, loginMock } = vi.hoisted(() => ({
   replaceMock: vi.fn(),
@@ -43,7 +44,7 @@ function mockMatchMedia() {
 }
 
 function renderLoginPage() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = createTestQueryClient();
   return render(
     createElement(
       ThemeProvider,

@@ -6,7 +6,7 @@ use sqlx::{Connection, PgConnection};
 use std::{path::{Path as FsPath, PathBuf}, time::Duration};
 use tokio::{io::AsyncWriteExt, process::Command};
 use uuid::Uuid;
-use crate::api::deps::{block_restore_auth, invalidate_sessions, RESTORE_AUTH_MARKER, Admin, ApiError, AppState, Csrf};
+use crate::api::deps::{block_restore_auth, clear_auth_cookies, invalidate_sessions, RESTORE_AUTH_MARKER, Admin, ApiError, AppState, Csrf};
 use super::{db_error, setting};
 
 const LOCK_KEY: i64 = 8_273_641_905;
@@ -323,7 +323,6 @@ pub async fn restore(State(state): State<AppState>, request: Request) -> Result<
     {
         let _shared = state.database_access.read().await;
         Admin::from_request_parts(&mut parts, &state).await?;
-        Csrf::from_request_parts(&mut parts, &state).await?;
     }
     let mut authorization = parts.clone();
     let mut multipart = Multipart::from_request(Request::from_parts(parts, body), &state).await
@@ -402,14 +401,7 @@ pub async fn restore(State(state): State<AppState>, request: Request) -> Result<
         Some(message)=>ApiError::internal(message).into_response(),
         None=>Json(job(&state,id).await?).into_response(),
     };
-    let secure=if state.settings.secure_cookies {"; Secure"} else {""};
-    for (cookie,path,samesite) in [
-        (state.settings.session_cookie_name.as_str(),"/","Lax"),
-        (state.settings.csrf_cookie_name.as_str(),"/","Lax"),
-        ("inventorymgr_refresh","/api/auth/refresh","Strict"),
-    ] {
-        response.headers_mut().append(header::SET_COOKIE,HeaderValue::from_str(&format!("{cookie}=; Path={path}; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite={samesite}{secure}")).map_err(|e|ApiError::internal(e.to_string()))?);
-    }
+    clear_auth_cookies(response.headers_mut(), &state.settings)?;
     Ok(response)
 }
 
@@ -488,6 +480,41 @@ mod tests {
         assert!(should_run(now,Some(now-chrono::Duration::hours(23)),2));
         assert!(!should_run(now,Some(now-chrono::Duration::hours(25)),3));
         assert!(should_run(now,Some(now-chrono::Duration::hours(36)),3));
+    }
+    #[tokio::test]
+    async fn restore_rejects_invalid_csrf_before_touching_database() {
+        std::env::set_var("APP_ENV", "test");
+        let settings = std::sync::Arc::new(crate::core::config::Settings::from_env());
+        let state = AppState {
+            pool: sqlx::postgres::PgPoolOptions::new()
+                .connect_lazy("postgresql://localhost/unused")
+                .unwrap(),
+            settings: settings.clone(),
+            database_access: std::sync::Arc::new(tokio::sync::RwLock::new(())),
+        };
+        let token = crate::core::security::create_session_token(
+            &Uuid::new_v4().to_string(),
+            "admin",
+            "1",
+            "cred",
+            &settings.jwt_secret,
+        )
+        .unwrap();
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/backups/restore")
+            .header(
+                header::COOKIE,
+                format!(
+                    "{}={token}; {}=expected-csrf",
+                    settings.session_cookie_name, settings.csrf_cookie_name
+                ),
+            )
+            .header("x-csrf-token", "wrong-csrf")
+            .body(Body::empty())
+            .unwrap();
+        let err = restore(State(state), request).await.unwrap_err();
+        assert_eq!(err.status, StatusCode::FORBIDDEN);
     }
 }
 

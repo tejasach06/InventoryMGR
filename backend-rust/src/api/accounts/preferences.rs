@@ -1,5 +1,5 @@
 use crate::{
-    api::deps::{ApiError, AppState, AuthUser, Csrf},
+    api::deps::{ApiError, AppState, AuthUser, Csrf, ACCENTS},
     models::user::User,
 };
 use axum::{
@@ -10,7 +10,6 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
-const ACCENTS: &[&str] = &["orange", "blue", "violet", "emerald", "rose", "amber"];
 const COLUMNS: &[(&str, bool, i64)] = &[
     ("name", true, 0),
     ("platform", true, 1),
