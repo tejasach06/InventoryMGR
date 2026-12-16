@@ -4,16 +4,16 @@ import type { SetupStatus, User, UserRole } from './types';
 export const auth = {
   setupStatus: () => apiRequest<SetupStatus>('/auth/setup'),
   setupAdmin: (email: string, password: string) =>
-    apiRequest<{ user: User }>('/auth/setup', { method: 'POST', body: JSON.stringify({ email, password }) }),
+    apiRequest<{ user: User }>('/auth/setup', { method: 'POST', json: { email, password } }),
   login: (email: string, password: string, remember = false) =>
-    apiRequest<{ user: User }>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password, remember }) }),
+    apiRequest<{ user: User }>('/auth/login', { method: 'POST', json: { email, password, remember } }),
   logout: () => apiRequest<null>('/auth/logout', { method: 'POST' }),
   me: () => apiRequest<User>('/auth/me'),
 
   listUsers: () => apiRequest<User[]>('/users'),
   createUser: (payload: { email: string; password: string; role: UserRole; is_active: boolean }) =>
-    apiRequest<User>('/users', { method: 'POST', body: JSON.stringify(payload) }),
+    apiRequest<User>('/users', { method: 'POST', json: payload }),
   updateUser: (id: string, payload: Partial<{ password: string; role: UserRole; is_active: boolean }>) =>
-    apiRequest<User>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
-  deleteUser: (id: string) => apiRequest<null>(`/users/${id}`, { method: 'DELETE' }),
+    apiRequest<User>(`/users/${encodeURIComponent(id)}`, { method: 'PATCH', json: payload }),
+  deleteUser: (id: string) => apiRequest<null>(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
