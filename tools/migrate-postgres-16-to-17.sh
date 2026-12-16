@@ -1,30 +1,47 @@
 #!/usr/bin/env bash
 # Run as the rootless Quadlet owner: tools/migrate-postgres-16-to-17.sh --confirm
+# Rehearse first: tools/migrate-postgres-16-to-17.sh --dry-run VOLUME
 # Stops application writers before snapshotting. Never deletes/reuses the PG16
 # volume. PG17 is promoted only after a strict restore and per-database/table
 # count comparison. Both database volumes and private evidence remain for review.
+# --dry-run never touches systemd, only reads VOLUME and refuses any volume that
+# lacks the label inventorymgr.migration-dry-run=1 (podman volume create --label
+# inventorymgr.migration-dry-run=1 NAME). TARGET_IMAGE (default
+# localhost/inventorymgr-postgres:latest) and, for --dry-run only, PG16_IMAGE
+# may be overridden from the environment.
 set +x
 set -euo pipefail
 umask 077
 
 log() { printf '[migrate] %s\n' "$*" >&2; }
 die() { log "FATAL: $*"; exit 1; }
-[[ $# == 1 && $1 == --confirm ]] || die "Maintenance requires explicit --confirm; read the migration runbook first."
-for command in podman systemctl flock mktemp cp cmp; do
+REAL=0
+DRY_VOLUME=
+case "${1:-}" in
+  --confirm) [[ $# == 1 ]] || die "Maintenance requires explicit --confirm; read the migration runbook first."; REAL=1 ;;
+  --dry-run) [[ $# == 2 && -n $2 ]] || die "Usage: --dry-run VOLUME"; DRY_VOLUME=$2 ;;
+  *) die "Maintenance requires explicit --confirm or --dry-run VOLUME; read the migration runbook first." ;;
+esac
+required=(podman mktemp cp cmp)
+(( REAL )) && required+=(systemctl flock)
+for command in "${required[@]}"; do
   command -v "$command" >/dev/null || die "Required command unavailable: $command"
 done
 
 QUADLET_DIR="${HOME}/.config/containers/systemd"
 OLD_VOLUME=inventorymgr-pgdata
 NEW_VOLUME=inventorymgr-pgdata-pg17
-TARGET_IMAGE=localhost/inventorymgr-postgres:latest
+TARGET_IMAGE=${TARGET_IMAGE:-localhost/inventorymgr-postgres:latest}
+PG16_IMAGE=${PG16_IMAGE:-docker.io/library/postgres:16-alpine}
 OVERRIDE_DIR="${QUADLET_DIR}/inventorymgr-db.container.d"
 OVERRIDE="${OVERRIDE_DIR}/99-pg17-migration.conf"
-[[ -f "${QUADLET_DIR}/inventorymgr-db.container" ]] || die "Expected user database Quadlet not found."
 podman image exists "$TARGET_IMAGE" || die "Build $TARGET_IMAGE first with just build-prod."
-[[ ! -e "$OVERRIDE" && ! -L "$OVERRIDE" ]] || die "Migration override already exists; review the previous run before retrying."
-exec 9>"${QUADLET_DIR}/.inventorymgr-pg-migration.lock"
-flock -n 9 || die "Another migration holds the maintenance lock."
+if (( REAL )); then
+  [[ -f "${QUADLET_DIR}/inventorymgr-db.container" ]] || die "Expected user database Quadlet not found."
+  [[ ! -e "$OVERRIDE" && ! -L "$OVERRIDE" ]] || die "Migration override already exists; review the previous run before retrying."
+  exec 9>"${QUADLET_DIR}/.inventorymgr-pg-migration.lock"
+  flock -n 9 || die "Another migration holds the maintenance lock."
+fi
 BACKUP_DIR=$(mktemp -d "${HOME}/inventorymgr-pg-migration-XXXXXXXX")
 DUMP_FILE="${BACKUP_DIR}/inventorymgr-full.sql"
 SNAPSHOT_VOLUME="inventorymgr-pg16-snapshot-${BACKUP_DIR##*-}"
@@ -33,11 +50,13 @@ BOOTSTRAP="${BOOTSTRAP//-/_}"
 DB_STOPPED=0
 CONFIG_OWNED=0
 SNAPSHOT_OWNED=0
+TARGET_OWNED=0
 COMMITTED=0
 SUCCESS=0
 ACTIVE_SERVICES=()
 MASKED_SERVICES=()
 CIDFILES=()
+LABEL=()
 
 write_override() {
   local image=$1 volume=$2
@@ -45,10 +64,13 @@ write_override() {
   mv "${BACKUP_DIR}/override.next" "$OVERRIDE"
 }
 
+# A fresh initdb start reports ready twice: the temporary init server first, then
+# the real one. Callers on a fresh volume pass 2 so nothing runs against the former.
 wait_ready() {
-  local container=$1 user=$2 i
+  local container=$1 user=$2 starts=${3:-1} i
   for ((i=0; i<60; i++)); do
-    if podman exec "$container" pg_isready -U "$user" -d postgres >/dev/null 2>&1; then
+    if (( $(podman logs "$container" 2>&1 | grep -c 'database system is ready to accept connections') >= starts )) &&
+       podman exec "$container" pg_isready -U "$user" -d postgres >/dev/null 2>&1; then
       return 0
     fi
     sleep 2
@@ -95,7 +117,12 @@ finish() {
       status=1
     }
   fi
-  if (( ! SUCCESS && ! COMMITTED )); then
+  if (( ! REAL )); then
+    # The rehearsal owns its scratch PG17 volume; a real run never deletes it.
+    if (( TARGET_OWNED )); then
+      podman volume rm "$NEW_VOLUME" >> "${BACKUP_DIR}/cleanup.log" 2>&1 || { log "Owned scratch PG17 volume cleanup failed: $NEW_VOLUME"; status=1; }
+    fi
+  elif (( ! SUCCESS && ! COMMITTED )); then
     if (( DB_STOPPED )); then
       systemctl --user stop inventorymgr-db.service >> "${BACKUP_DIR}/services.log" 2>&1 || recovered=0
     fi
@@ -113,7 +140,7 @@ finish() {
       log "PG16 recovery failed; writers remain masked. Use the saved recovery config before unmasking."
     fi
     log "No cutover committed. PG16 volume preserved; any PG17 volume is unapproved staging data."
-  elif (( ! SUCCESS )); then
+  elif (( REAL && ! SUCCESS )); then
     log "PG17 cutover committed; do NOT roll back automatically after writers may have resumed."
   fi
   log "Private evidence and recovery instructions: $BACKUP_DIR"
@@ -123,15 +150,26 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Do not inspect environment variables or secret data. Podman passes the existing
-# secret as a file; neither the shell nor command arguments contain its contents.
-systemctl --user is-active --quiet inventorymgr-db.service || die "Database service must be running PG16."
-SOURCE_IMAGE=$(podman inspect inventorymgr-db --format '{{.Image}}')
-SOURCE_VERSION=$(podman exec inventorymgr-db psql -X -U inventorymgr -d postgres -At -v ON_ERROR_STOP=1 -c 'SHOW server_version_num;' 2> "${BACKUP_DIR}/source.log")
-[[ "$SOURCE_VERSION" =~ ^16[0-9]{4}$ ]] || die "Running database is not PostgreSQL 16."
-SOURCE_VOLUME=$(podman inspect inventorymgr-db --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}')
-[[ "$SOURCE_VOLUME" == "$OLD_VOLUME" ]] || die "Unexpected source mount; refusing migration."
-podman secret inspect inventorymgr-postgres-password >/dev/null 2>&1 || die "Required Podman password secret unavailable."
+if (( REAL )); then
+  # Do not inspect environment variables or secret data. Podman passes the existing
+  # secret as a file; neither the shell nor command arguments contain its contents.
+  systemctl --user is-active --quiet inventorymgr-db.service || die "Database service must be running PG16."
+  SOURCE_IMAGE=$(podman inspect inventorymgr-db --format '{{.Image}}')
+  SOURCE_VERSION=$(podman exec inventorymgr-db psql -X -U inventorymgr -d postgres -At -v ON_ERROR_STOP=1 -c 'SHOW server_version_num;' 2> "${BACKUP_DIR}/source.log")
+  [[ "$SOURCE_VERSION" =~ ^16[0-9]{4}$ ]] || die "Running database is not PostgreSQL 16."
+  SOURCE_VOLUME=$(podman inspect inventorymgr-db --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}')
+  [[ "$SOURCE_VOLUME" == "$OLD_VOLUME" ]] || die "Unexpected source mount; refusing migration."
+  podman secret inspect inventorymgr-postgres-password >/dev/null 2>&1 || die "Required Podman password secret unavailable."
+else
+  SOURCE_IMAGE=$PG16_IMAGE
+  SOURCE_VOLUME=$DRY_VOLUME
+  NEW_VOLUME="${SOURCE_VOLUME}-pg17-${BACKUP_DIR##*-}"
+  LABEL=(--label inventorymgr.migration-dry-run=1)
+  podman volume exists "$SOURCE_VOLUME" || die "Dry-run volume not found: $SOURCE_VOLUME"
+  [[ $(podman volume inspect "$SOURCE_VOLUME" --format '{{index .Labels "inventorymgr.migration-dry-run"}}') == 1 ]] ||
+    die "Refusing $SOURCE_VOLUME: dry runs only accept volumes labelled inventorymgr.migration-dry-run=1."
+  [[ -z $(podman ps -a -q --filter "volume=$SOURCE_VOLUME") ]] || die "A container still uses $SOURCE_VOLUME; stop and remove it first."
+fi
 for volume in "$NEW_VOLUME" "$SNAPSHOT_VOLUME"; do
   if podman volume exists "$volume"; then
     die "Staging volume already exists: $volume. Review it; this script never deletes prior staging."
@@ -139,53 +177,55 @@ for volume in "$NEW_VOLUME" "$SNAPSHOT_VOLUME"; do
     [[ $? == 1 ]] || die "Could not establish staging-volume absence."
   fi
 done
-for service in inventorymgr-backend.service inventorymgr-frontend.service; do
-  state=$(systemctl --user show "$service" -p ActiveState --value)
-  case "$state" in
-    active) ACTIVE_SERVICES+=("$service") ;;
-    inactive|failed) ;;
-    *) die "Service is transitioning; wait before retrying: $service" ;;
-  esac
-  enabled=$(systemctl --user is-enabled "$service" 2>/dev/null || true)
-  [[ "$enabled" != masked && "$enabled" != masked-runtime ]] || die "Service is already masked: $service"
-done
-printf '%s\n' "${ACTIVE_SERVICES[@]}" > "${BACKUP_DIR}/originally-active-services"
-printf '%s\n' "$SOURCE_IMAGE" > "${BACKUP_DIR}/source-image"
-printf '[Container]\nImage=%s\nVolume=\nVolume=%s:/var/lib/postgresql/data\n' "$SOURCE_IMAGE" "$OLD_VOLUME" > "${BACKUP_DIR}/pg16-recovery.conf"
-cat > "${BACKUP_DIR}/RECOVERY.txt" <<EOF
+if (( REAL )); then
+  for service in inventorymgr-backend.service inventorymgr-frontend.service; do
+    state=$(systemctl --user show "$service" -p ActiveState --value)
+    case "$state" in
+      active) ACTIVE_SERVICES+=("$service") ;;
+      inactive|failed) ;;
+      *) die "Service is transitioning; wait before retrying: $service" ;;
+    esac
+    enabled=$(systemctl --user is-enabled "$service" 2>/dev/null || true)
+    [[ "$enabled" != masked && "$enabled" != masked-runtime ]] || die "Service is already masked: $service"
+  done
+  printf '%s\n' "${ACTIVE_SERVICES[@]}" > "${BACKUP_DIR}/originally-active-services"
+  printf '%s\n' "$SOURCE_IMAGE" > "${BACKUP_DIR}/source-image"
+  printf '[Container]\nImage=%s\nVolume=\nVolume=%s:/var/lib/postgresql/data\n' "$SOURCE_IMAGE" "$SOURCE_VOLUME" > "${BACKUP_DIR}/pg16-recovery.conf"
+  cat > "${BACKUP_DIR}/RECOVERY.txt" <<EOF
 Before writers resume, recovery is safe: stop inventorymgr-db.service; install
 pg16-recovery.conf at $OVERRIDE; daemon-reload; start inventorymgr-db.service.
 Wait for PG16 readiness, then unmask --runtime both application services and start
 ONLY services listed in originally-active-services (all systemctl commands --user).
 After PG17 writers resume, stop writers and reconcile new data before any rollback.
 Never mount PG16 with a PG17 image. Do not delete either volume before review.
-Original PG16 volume: $OLD_VOLUME
+Original PG16 volume: $SOURCE_VOLUME
 PG17 staging/promoted volume: $NEW_VOLUME
 EOF
 
-# Pin the real PG16 image for recovery even when the installed Quadlet already
-# names PG17. This override is kept on failure rather than restoring an unsafe tag.
-mkdir -p "$OVERRIDE_DIR"
-CONFIG_OWNED=1
-cp "${BACKUP_DIR}/pg16-recovery.conf" "$OVERRIDE"
-systemctl --user daemon-reload >> "${BACKUP_DIR}/services.log" 2>&1
-log "Freezing application writers before snapshot or dump."
-for service in inventorymgr-frontend.service inventorymgr-backend.service; do
-  MASKED_SERVICES+=("$service")
-  systemctl --user mask --runtime "$service" >> "${BACKUP_DIR}/services.log" 2>&1
-  systemctl --user stop "$service" >> "${BACKUP_DIR}/services.log" 2>&1
-done
-DB_STOPPED=1
-systemctl --user stop inventorymgr-db.service >> "${BACKUP_DIR}/services.log" 2>&1
-[[ $(podman inspect inventorymgr-db --format '{{.State.Running}}' 2>/dev/null || true) != true ]] || die "Source database still running."
+  # Pin the real PG16 image for recovery even when the installed Quadlet already
+  # names PG17. This override is kept on failure rather than restoring an unsafe tag.
+  mkdir -p "$OVERRIDE_DIR"
+  CONFIG_OWNED=1
+  cp "${BACKUP_DIR}/pg16-recovery.conf" "$OVERRIDE"
+  systemctl --user daemon-reload >> "${BACKUP_DIR}/services.log" 2>&1
+  log "Freezing application writers before snapshot or dump."
+  for service in inventorymgr-frontend.service inventorymgr-backend.service; do
+    MASKED_SERVICES+=("$service")
+    systemctl --user mask --runtime "$service" >> "${BACKUP_DIR}/services.log" 2>&1
+    systemctl --user stop "$service" >> "${BACKUP_DIR}/services.log" 2>&1
+  done
+  DB_STOPPED=1
+  systemctl --user stop inventorymgr-db.service >> "${BACKUP_DIR}/services.log" 2>&1
+  [[ $(podman inspect inventorymgr-db --format '{{.State.Running}}' 2>/dev/null || true) != true ]] || die "Source database still running."
+fi
 
 # A stopped, read-only source mount is copied to an owned isolated snapshot.
 # PG16 recovery/WAL and dump activity therefore never modify the original volume.
 SNAPSHOT_OWNED=1
-podman volume create "$SNAPSHOT_VOLUME" >> "${BACKUP_DIR}/containers.log" 2>&1
+podman volume create "${LABEL[@]}" "$SNAPSHOT_VOLUME" >> "${BACKUP_DIR}/containers.log" 2>&1
 CIDFILES+=("${BACKUP_DIR}/copy.cid")
 podman run --cidfile "${BACKUP_DIR}/copy.cid" --network none \
-  -v "${OLD_VOLUME}:/from:ro" -v "${SNAPSHOT_VOLUME}:/to" \
+  -v "${SOURCE_VOLUME}:/from:ro" -v "${SNAPSHOT_VOLUME}:/to" \
   --entrypoint /bin/sh "$SOURCE_IMAGE" -c 'cp -a /from/. /to/' >> "${BACKUP_DIR}/containers.log" 2>&1
 CIDFILES+=("${BACKUP_DIR}/source.cid")
 podman run -d --cidfile "${BACKUP_DIR}/source.cid" --network none \
@@ -221,15 +261,19 @@ podman exec "$SOURCE_CID" pg_dumpall -U inventorymgr --quote-all-identifiers > "
 ROLE_EXISTS=$(podman exec "$SOURCE_CID" psql -X -U inventorymgr -d postgres -At -v ON_ERROR_STOP=1 \
   -c "SELECT 1 FROM pg_roles WHERE rolname = '$BOOTSTRAP';" 2>> "${BACKUP_DIR}/source.log")
 [[ -z "$ROLE_EXISTS" ]] || die "Temporary bootstrap role collides with a source role."
-podman volume create "$NEW_VOLUME" >> "${BACKUP_DIR}/containers.log" 2>&1
+TARGET_OWNED=1
+podman volume create "${LABEL[@]}" "$NEW_VOLUME" >> "${BACKUP_DIR}/containers.log" 2>&1
 CIDFILES+=("${BACKUP_DIR}/target.cid")
-podman run -d --cidfile "${BACKUP_DIR}/target.cid" --network none \
-  --secret inventorymgr-postgres-password,target=pg-migration-password \
+if (( REAL )); then
+  AUTH=(--secret inventorymgr-postgres-password,target=pg-migration-password -e POSTGRES_PASSWORD_FILE=/run/secrets/pg-migration-password)
+else
+  AUTH=(-e POSTGRES_HOST_AUTH_METHOD=trust -e APP_DB_PASSWORD=unused)  # no network, throwaway data: no credential
+fi
+podman run -d --cidfile "${BACKUP_DIR}/target.cid" --network none "${AUTH[@]}" \
   -e "POSTGRES_USER=$BOOTSTRAP" -e POSTGRES_DB=postgres \
-  -e POSTGRES_PASSWORD_FILE=/run/secrets/pg-migration-password \
   -v "${NEW_VOLUME}:/var/lib/postgresql/data" "$TARGET_IMAGE" >> "${BACKUP_DIR}/containers.log" 2>&1
 TARGET_CID=$(< "${BACKUP_DIR}/target.cid")
-wait_ready "$TARGET_CID" "$BOOTSTRAP" || die "Isolated PG17 did not become ready."
+wait_ready "$TARGET_CID" "$BOOTSTRAP" 2 || die "Isolated PG17 did not become ready."
 log "Restoring with SQL errors fatal; no promotion on incomplete restore."
 podman exec -i "$TARGET_CID" psql -X -U "$BOOTSTRAP" -d postgres -v ON_ERROR_STOP=1 \
   < "$DUMP_FILE" > "${BACKUP_DIR}/restore.log" 2>&1
@@ -246,6 +290,11 @@ podman exec "$TARGET_CID" psql -X -U inventorymgr -d postgres -v ON_ERROR_STOP=1
 TARGET_IMAGE_ID=$(podman inspect "$TARGET_CID" --format '{{.Image}}')
 remove_owned_containers || die "Could not remove owned migration containers before cutover."
 
+if (( ! REAL )); then
+  SUCCESS=1
+  log "DRY RUN PASSED: restore into PG17 validated; no service, Quadlet or source volume was touched."
+  exit 0
+fi
 log "Validated restore; switching only the database Quadlet image and volume."
 write_override "$TARGET_IMAGE_ID" "$NEW_VOLUME"
 systemctl --user daemon-reload >> "${BACKUP_DIR}/services.log" 2>&1
