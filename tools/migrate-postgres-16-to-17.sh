@@ -22,8 +22,16 @@ case "${1:-}" in
   --dry-run) [[ $# == 2 && -n $2 ]] || die "Usage: --dry-run VOLUME"; DRY_VOLUME=$2 ;;
   *) die "Maintenance requires explicit --confirm or --dry-run VOLUME; read the migration runbook first." ;;
 esac
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+GEN_DB_CERTS="${SCRIPT_DIR}/gen-db-certs.sh"
+
 required=(podman mktemp cp cmp)
-(( REAL )) && required+=(systemctl flock)
+if (( REAL )); then
+  required+=(systemctl flock)
+else
+  required+=(openssl)
+  [[ -f "$GEN_DB_CERTS" ]] || die "Required certificate helper not found: $GEN_DB_CERTS"
+fi
 for command in "${required[@]}"; do
   command -v "$command" >/dev/null || die "Required command unavailable: $command"
 done
@@ -57,6 +65,8 @@ ACTIVE_SERVICES=()
 MASKED_SERVICES=()
 CIDFILES=()
 LABEL=()
+TLS_DIR=
+TLS_ARGS=()
 
 write_override() {
   local image=$1 volume=$2
@@ -143,6 +153,9 @@ finish() {
   elif (( REAL && ! SUCCESS )); then
     log "PG17 cutover committed; do NOT roll back automatically after writers may have resumed."
   fi
+  if [[ -n "$TLS_DIR" && -d "$TLS_DIR" ]]; then
+    rm -rf "$TLS_DIR"
+  fi
   log "Private evidence and recovery instructions: $BACKUP_DIR"
   exit "$status"
 }
@@ -159,7 +172,13 @@ if (( REAL )); then
   [[ "$SOURCE_VERSION" =~ ^16[0-9]{4}$ ]] || die "Running database is not PostgreSQL 16."
   SOURCE_VOLUME=$(podman inspect inventorymgr-db --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}')
   [[ "$SOURCE_VOLUME" == "$OLD_VOLUME" ]] || die "Unexpected source mount; refusing migration."
-  podman secret inspect inventorymgr-postgres-password >/dev/null 2>&1 || die "Required Podman password secret unavailable."
+  for secret in inventorymgr-postgres-password inventorymgr-db-server-crt inventorymgr-db-server-key; do
+    podman secret inspect "$secret" >/dev/null 2>&1 || die "Required Podman secret unavailable: $secret."
+  done
+  TLS_ARGS=(
+    --secret inventorymgr-db-server-crt,type=mount,target=db_server_crt
+    --secret inventorymgr-db-server-key,type=mount,target=db_server_key
+  )
 else
   SOURCE_IMAGE=$PG16_IMAGE
   SOURCE_VOLUME=$DRY_VOLUME
@@ -268,10 +287,16 @@ if (( REAL )); then
   AUTH=(--secret inventorymgr-postgres-password,target=pg-migration-password -e POSTGRES_PASSWORD_FILE=/run/secrets/pg-migration-password)
 else
   AUTH=(-e POSTGRES_HOST_AUTH_METHOD=trust -e APP_DB_PASSWORD=unused)  # no network, throwaway data: no credential
+  TLS_DIR="${BACKUP_DIR}/tls"
+  bash "$GEN_DB_CERTS" "$TLS_DIR" >> "${BACKUP_DIR}/containers.log" 2>&1 || die "Could not generate throwaway TLS certificates."
+  TLS_ARGS=(
+    -v "${TLS_DIR}/server.crt:/run/secrets/db_server_crt:ro"
+    -v "${TLS_DIR}/server.key:/run/secrets/db_server_key:ro"
+  )
 fi
 # APP_DB_USER=bootstrap stops the image's init script creating inventorymgr_app,
 # which the restored dump creates itself.
-podman run -d --cidfile "${BACKUP_DIR}/target.cid" --network none "${AUTH[@]}" \
+podman run -d --cidfile "${BACKUP_DIR}/target.cid" --network none "${AUTH[@]}" "${TLS_ARGS[@]}" \
   -e "POSTGRES_USER=$BOOTSTRAP" -e POSTGRES_DB=postgres -e "APP_DB_USER=$BOOTSTRAP" \
   -v "${NEW_VOLUME}:/var/lib/postgresql/data" "$TARGET_IMAGE" >> "${BACKUP_DIR}/containers.log" 2>&1
 TARGET_CID=$(< "${BACKUP_DIR}/target.cid")
