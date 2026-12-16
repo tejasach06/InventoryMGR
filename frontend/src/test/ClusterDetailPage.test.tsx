@@ -9,6 +9,7 @@ const hoisted = vi.hoisted(() => ({ pushMock: vi.fn() }));
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'c1' }),
   useRouter: () => ({ push: hoisted.pushMock }),
+  usePathname: () => '/clusters/c1',
 }));
 
 function makeCluster(): PhysicalCluster {

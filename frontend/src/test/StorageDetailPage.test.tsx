@@ -11,6 +11,7 @@ const hoisted = vi.hoisted(() => ({ pushMock: vi.fn() }));
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'a1' }),
   useRouter: () => ({ push: hoisted.pushMock }),
+  usePathname: () => '/storage/a1',
 }));
 
 function makeArray(): StorageArray {

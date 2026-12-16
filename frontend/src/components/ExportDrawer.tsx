@@ -86,15 +86,9 @@ function ExportDrawerBody({ onClose, filters: initialFilters, selectedIds, initi
     setDownloadError(null);
     setDownloading(true);
     try {
-      const response = await fetch(vmsApi.exportUrl(exportParams(options)), { credentials: 'include' });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        const detail = typeof body?.detail === 'string' ? body.detail : null;
-        throw new Error(detail ?? `Export failed (HTTP ${response.status}).`);
-      }
-      const disposition = response.headers.get('Content-Disposition') ?? '';
-      const filename = /filename="?([^";]+)"?/.exec(disposition)?.[1] ?? `vms.${format === 'csv' ? 'csv' : 'xlsx'}`;
-      const url = URL.createObjectURL(await response.blob());
+      const { blob, contentDisposition } = await vmsApi.exportBlob(exportParams(options));
+      const filename = /filename="?([^";]+)"?/.exec(contentDisposition ?? '')?.[1] ?? `vms.${format === 'csv' ? 'csv' : 'xlsx'}`;
+      const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
       link.download = filename;
@@ -104,7 +98,7 @@ function ExportDrawerBody({ onClose, filters: initialFilters, selectedIds, initi
       URL.revokeObjectURL(url);
       onClose();
     } catch (err) {
-      setDownloadError(err instanceof Error ? err.message : 'Export failed.');
+      setDownloadError(detailMessage(err));
     } finally {
       setDownloading(false);
     }

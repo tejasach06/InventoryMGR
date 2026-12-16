@@ -16,6 +16,7 @@ const { replaceMock, setupStatusMock, setupAdminMock, loginMock } = vi.hoisted((
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: replaceMock }),
+  usePathname: () => '/login',
 }));
 
 vi.mock('../api/auth', () => ({

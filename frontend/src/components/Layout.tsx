@@ -27,6 +27,21 @@ function LogoutIcon(): ReactNode {
   );
 }
 
+function LogoutButton({ isPending, onClick }: { isPending: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={isPending}
+      aria-label="Logout"
+      title={isPending ? 'Signing out…' : 'Logout'}
+      className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--color-criticality-critical-bg)] hover:text-[var(--color-criticality-critical)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      <LogoutIcon />
+    </button>
+  );
+}
+
 function initialFromEmail(email: string): string {
   return (email.trim()[0] ?? '?').toUpperCase();
 }
@@ -104,16 +119,7 @@ export function AppLayout({ user, children }: LayoutProps) {
               </div>
               <div className="flex items-center justify-between gap-3">
                 <ThemeSegmented />
-                <button
-                  type="button"
-                  onClick={() => logout.mutate()}
-                  disabled={logout.isPending}
-                  aria-label="Logout"
-                  title={logout.isPending ? 'Signing out…' : 'Logout'}
-                  className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--color-criticality-critical-bg)] hover:text-[var(--color-criticality-critical)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <LogoutIcon />
-                </button>
+                <LogoutButton isPending={logout.isPending} onClick={() => logout.mutate()} />
               </div>
             </div>
           </div>
@@ -148,32 +154,14 @@ export function AppLayout({ user, children }: LayoutProps) {
               </div>
               <div className="flex items-center justify-between gap-3">
                 <ThemeSegmented />
-                <button
-                  type="button"
-                  onClick={() => logout.mutate()}
-                  disabled={logout.isPending}
-                  aria-label="Logout"
-                  title={logout.isPending ? 'Signing out…' : 'Logout'}
-                  className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--color-criticality-critical-bg)] hover:text-[var(--color-criticality-critical)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <LogoutIcon />
-                </button>
+                <LogoutButton isPending={logout.isPending} onClick={() => logout.mutate()} />
               </div>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-3">
               <ThemeSegmented direction="col" />
               <UserAvatarInitial email={user.email} />
-              <button
-                type="button"
-                onClick={() => logout.mutate()}
-                disabled={logout.isPending}
-                aria-label="Logout"
-                title="Logout"
-                className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--color-criticality-critical)] transition-colors hover:bg-[var(--color-criticality-critical-bg)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <LogoutIcon />
-              </button>
+              <LogoutButton isPending={logout.isPending} onClick={() => logout.mutate()} />
             </div>
           )}
         </div>

@@ -7,7 +7,7 @@ import { makeUser, renderWithProviders } from './utils';
 import { storage as storageApi } from '../api/storage';
 
 const hoisted = vi.hoisted(() => ({ pushMock: vi.fn() }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: hoisted.pushMock }) }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: hoisted.pushMock }), usePathname: () => '/storage' }));
 
 beforeEach(() => { hoisted.pushMock.mockReset(); });
 

@@ -28,16 +28,7 @@ import {
   tableWrapClass,
 } from '../components/ui';
 import { cn } from '../lib/classNames';
-
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  const val = bytes / Math.pow(k, i);
-  const formatted = val % 1 === 0 ? String(val) : val.toFixed(1);
-  return `${formatted} ${sizes[i]}`;
-}
+import { formatBytes } from '../lib/units';
 function formatDate(isoStr: string): string {
   try {
     const d = new Date(isoStr);
@@ -182,9 +173,13 @@ export function BackupsPanel() {
                   const d = new Date();
                   d.setHours(localHour, 0, 0, 0);
                   const utcHour = d.getUTCHours();
+                  const utcMinute = d.getUTCMinutes();
+                  const utcLabel = utcMinute === 0
+                    ? `${String(utcHour).padStart(2, '0')}:00 UTC`
+                    : `${String(utcHour).padStart(2, '0')}:${String(utcMinute).padStart(2, '0')} UTC`;
                   return (
                     <option key={localHour} value={utcHour}>
-                      {String(localHour).padStart(2, "0")}:00 Local ({String(utcHour).padStart(2, "0")}:00 UTC)
+                      {String(localHour).padStart(2, '0')}:00 Local ({utcLabel})
                     </option>
                   );
                 })}

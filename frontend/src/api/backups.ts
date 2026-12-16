@@ -7,7 +7,7 @@ export const backups = {
   remove: (name: string) => apiRequest<null>(`/backups/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   downloadUrl: (name: string) => `${API_PREFIX}/backups/${encodeURIComponent(name)}/download`,
   updateSettings: (patch: { enabled?: boolean; hour_utc?: number; retention?: number }) =>
-    apiRequest<BackupSettings>('/backups/settings', { method: 'PATCH', body: JSON.stringify(patch) }),
+    apiRequest<BackupSettings>('/backups/settings', { method: 'PATCH', json: patch }),
   restore: (file: File) => {
     const body = new FormData();
     body.set('file', file);
