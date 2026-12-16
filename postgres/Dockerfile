@@ -38,4 +38,10 @@ ENV PGDATA=/var/lib/postgresql/data
 COPY --from=gosu /gosu /usr/local/bin/gosu
 ENV GOSU_VERSION=1.20
 COPY init/ /docker-entrypoint-initdb.d/
-RUN chmod 0755 /docker-entrypoint-initdb.d/01-create-app-role.sh
+COPY pg-tls-entrypoint.sh /usr/local/bin/pg-tls-entrypoint.sh
+COPY pg_hba.conf /etc/postgresql/pg_hba.conf
+RUN chmod 0755 /docker-entrypoint-initdb.d/01-create-app-role.sh /usr/local/bin/pg-tls-entrypoint.sh \
+    && chmod 0644 /etc/postgresql/pg_hba.conf
+# TLS-only server: see pg-tls-entrypoint.sh. The container refuses to start without its TLS secrets.
+ENTRYPOINT ["pg-tls-entrypoint.sh"]
+CMD ["postgres"]

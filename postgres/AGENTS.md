@@ -20,3 +20,13 @@ image changes do not authorize volume deletion or replacement.
 
 The `.dockerignore` intentionally sends only `Dockerfile` to the build
 context. Keep the image build self-contained.
+
+The database accepts TCP only over TLS 1.3. `pg-tls-entrypoint.sh` is the image
+entrypoint: it copies the mounted secrets `/run/secrets/db_server_crt` and
+`db_server_key` into a postgres-owned directory and starts `postgres` with the
+`ssl*` settings and `hba_file=/etc/postgresql/pg_hba.conf` (`hostssl` only; the
+local socket stays open for in-container maintenance). `pg_hba.test.conf` is the
+TLS-only, no-password variant for disposable databases (`PG_HBA_FILE`); it is
+never copied into the image. Certificates come from `../tools/gen-db-certs.sh`
+and are never committed or baked in. Keep `.dockerignore` allowing exactly the
+files the Dockerfile copies.

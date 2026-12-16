@@ -16,14 +16,14 @@ Manual VM/storage/hardware inventory tracker. Postgres backend, no hypervisor co
 
 All via `just` (see `justfile`):
 
-- `just setup` installs from frozen lockfiles. `just env` generates `.env`.
+- `just setup` installs from frozen lockfiles. `just env` generates `.env` and the database TLS material in `certs/` (private CA, server certificate; gitignored).
 - `just up-local` starts the stack locally. `just api-dev` serves the API on :8000. `just web-dev` serves the web app on :3000.
 - `just api-test` runs `cargo test --locked` in `backend-rust/`. Single test: `cd backend-rust && cargo test --locked <name>`.
 - `just web-test` runs vitest (`pnpm run test`). Single file: `cd frontend && pnpm exec vitest run src/test/<file>`.
 - Lint: `cd backend-rust && cargo clippy --locked`; `cd frontend && pnpm run lint` (eslint + `tsc --noEmit`).
 - `just e2e` runs the isolated Rust browser runner (`tools/run-rust-e2e.sh`).
 - `just verify` is the full gate. Run it before calling work done.
-- Deploy checks: `just test-deploy [compose|quadlet]`.
+- Deploy checks: `just test-deploy [compose|quadlet]`; `bash tools/verify-deployment.sh local` runs the Compose checks on this machine's Podman. `bash tools/test-env-certs.sh` checks `just env` certificate generation.
 
 ## Architecture
 

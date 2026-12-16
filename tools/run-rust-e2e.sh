@@ -34,15 +34,22 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-podman run --detach --name "$container" --publish 127.0.0.1::5432 --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=inventorymgr_e2e docker.io/library/postgres:17-bookworm@sha256:858bb5e98eed02eb8cafbcdc007f9a65d1b613972028944a8ec2133ccaf80d27 >/dev/null
+bash tools/gen-db-certs.sh "$work/certs" >/dev/null
+# Same TLS-only server settings as the bundled database; the entrypoint copies the key into a postgres-owned file.
+podman run --detach --name "$container" --publish 127.0.0.1::5432 --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=inventorymgr_e2e \
+  --env PG_HBA_FILE=/etc/postgresql/pg_hba.test.conf \
+  --volume "$work/certs/server.crt:/run/secrets/db_server_crt:ro,z" --volume "$work/certs/server.key:/run/secrets/db_server_key:ro,z" \
+  --volume "$REPO_ROOT/postgres/pg-tls-entrypoint.sh:/usr/local/bin/pg-tls-entrypoint.sh:ro,z" \
+  --volume "$REPO_ROOT/postgres/pg_hba.test.conf:/etc/postgresql/pg_hba.test.conf:ro,z" \
+  --entrypoint pg-tls-entrypoint.sh docker.io/library/postgres:18-trixie@sha256:32f5fdbf4d27ebe0d4552313126a593400f40b21bff207e43617b2305838bce3 postgres >/dev/null
 for attempt in {1..60}; do
-  if podman exec "$container" pg_isready -U postgres -d inventorymgr_e2e >/dev/null 2>&1; then break; fi
+  if podman exec "$container" pg_isready -h 127.0.0.1 -U postgres -d inventorymgr_e2e >/dev/null 2>&1; then break; fi
   if [ "$attempt" -eq 60 ]; then echo "Postgres readiness timed out" >&2; exit 1; fi
   sleep 1
 done
 db_port="$(podman port "$container" 5432/tcp)"
 db_port="${db_port##*:}"
-export TEST_DATABASE_URL="postgresql://postgres@127.0.0.1:$db_port/inventorymgr_e2e"
+export TEST_DATABASE_URL="postgresql://postgres@127.0.0.1:$db_port/inventorymgr_e2e?sslmode=verify-full&sslrootcert=$work/certs/ca.crt"
 export PG_BIN_DIR="$work/pg-bin" PARITY_PG_CONTAINER="$container"
 export PARITY_PG_URL="postgresql://postgres@127.0.0.1:5432/inventorymgr_e2e"
 export DATABASE_URL="$TEST_DATABASE_URL" APP_ENV=test HOST=127.0.0.1

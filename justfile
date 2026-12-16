@@ -30,15 +30,18 @@ env:
 	set -euo pipefail
 	mkdir -p backups
 	chmod 700 backups
+	bash tools/gen-db-certs.sh certs
 	if [ -f .env ]; then
 	    echo ".env exists, leaving it alone"
 	else
 	    umask 077
 	    jwt_secret="$(openssl rand -hex 32)"
 	    postgres_password="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+	    certs_dir="$(pwd)/certs"
 	    sed \
 	        -e "s|^JWT_SECRET=.*|JWT_SECRET=${jwt_secret}|" \
 	        -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${postgres_password}|" \
+	        -e "s|CERTS_DIR|${certs_dir// /%20}|g" \
 	        .env.example > .env
 	    echo "wrote .env with generated JWT_SECRET and POSTGRES_PASSWORD"
 	fi
@@ -60,6 +63,16 @@ quadlet-secrets:
 		openssl rand -hex 32 | podman secret create inventorymgr-jwt-secret - >/dev/null
 		echo "created inventorymgr-jwt-secret"
 	fi
+	bash tools/gen-db-certs.sh certs
+	for pair in inventorymgr-db-ca:ca.crt inventorymgr-db-server-crt:server.crt inventorymgr-db-server-key:server.key; do
+		name="${pair%%:*}"
+		if secret_exists "$name"; then
+			echo "$name exists — leaving it alone"
+		else
+			podman secret create "$name" "certs/${pair#*:}" >/dev/null
+			echo "created $name"
+		fi
+	done
 	pg_exists=0
 	dburl_exists=0
 	secret_exists inventorymgr-postgres-password && pg_exists=1 || true
@@ -69,7 +82,7 @@ quadlet-secrets:
 	elif [ "$pg_exists" -eq 0 ] && [ "$dburl_exists" -eq 0 ]; then
 		postgres_password="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 		printf '%s' "$postgres_password" | podman secret create inventorymgr-postgres-password - >/dev/null
-		printf 'postgresql://inventorymgr_app:%s@inventorymgr-db:5432/inventorymgr' "$postgres_password" | podman secret create inventorymgr-database-url - >/dev/null
+		printf 'postgresql://inventorymgr_app:%s@inventorymgr-db:5432/inventorymgr?sslmode=verify-full&sslrootcert=/run/secrets/db_ca' "$postgres_password" | podman secret create inventorymgr-database-url - >/dev/null
 		echo "created inventorymgr-postgres-password and inventorymgr-database-url"
 	else
 		echo "error: inventorymgr-postgres-password and inventorymgr-database-url must be created together" >&2
