@@ -1,5 +1,6 @@
 set dotenv-load := true
 export PATH := env("HOME") + "/.cargo/bin:" + env("HOME") + "/.local/bin:" + env("PATH")
+exe := if os() == "windows" { ".exe" } else { "" }
 
 setup:
 	#!/usr/bin/env bash
@@ -151,21 +152,16 @@ web-test:
 e2e:
 	bash tools/run-rust-e2e.sh
 
-
-test-deploy-compose:
-	bash tools/verify-deployment.sh compose
-
-test-deploy-quadlet:
-	bash tools/verify-deployment.sh quadlet
-
 test-deploy:
-	bash tools/verify-deployment.sh all
+	bash tools/verify-deployment.sh local
 
 verify:
 	#!/usr/bin/env bash
 	set -euo pipefail
 	repo_root="$PWD"
 	export CARGO_TARGET_DIR="$repo_root/backend-rust/target"
+	# Native Windows processes find WSL bash in System32 before Git Bash; pin the bash running this recipe
+	export TEST_BASH="${TEST_BASH:-$(command -v cygpath >/dev/null && cygpath -m "$BASH" || echo "$BASH")}"
 	cd backend-rust
 	cargo build --locked
 	# aws-lc-rs is the only TLS crypto provider; any output here means ring is back in the tree
@@ -175,9 +171,9 @@ verify:
 	pnpm run lint
 	pnpm run test
 	cd ..
-	rust_binary="$CARGO_TARGET_DIR/debug/inventorymgr-backend"
+	rust_binary="$CARGO_TARGET_DIR/debug/inventorymgr-backend{{exe}}"
 	(cd tools/parity && env -u CARGO_TARGET_DIR cargo build --locked)
-	parity_bin="$repo_root/tools/parity/target/debug/parity"
+	parity_bin="$repo_root/tools/parity/target/debug/parity{{exe}}"
 	evidence="${VERIFY_OUTPUT_DIR:-$repo_root/.audit/verification-$(date -u +%Y%m%dT%H%M%SZ)}"
 	test ! -e "$evidence" || { echo "Verification output already exists: $evidence" >&2; exit 1; }
 	mkdir -p "$evidence"

@@ -224,73 +224,56 @@ It never falls back to the application's `DATABASE_URL`.
 
 ## Deployment verification
 
-Run from the VM101 checkout:
+Run from the repository root on any machine with Podman (including Windows with Git Bash):
 
 ```bash
-just test-deploy-compose
-just test-deploy-quadlet
-just test-deploy
-bash tools/verify-deployment.sh local   # Compose only, on this machine's Podman, no Aspire or frontend
+just test-deploy                          # same as: bash tools/verify-deployment.sh local
 ```
 
-The combined command builds one backend image and two frontend images, then
-verifies Compose and Quadlet sequentially on Aspire (`tejas@192.168.0.21`). The
-frontend builds use their actual mode-specific backend DNS addresses. Runtime
-testing uses transferred images, not source builds on Aspire or `deploy.sh`.
+It builds the PostgreSQL and backend images, then verifies the Compose stack on
+this machine's Podman. There is no SSH, no remote host and no frontend image.
+The earlier Aspire host is decommissioned, and the `compose`, `quadlet` and
+`all` modes now refuse to run. Quadlet units are no longer covered by an
+automated check.
 
-VM101 needs rootless Podman, Bash, Git, Node.js (with `pnpm install` run in `frontend/`),
-OpenSSL, jq, SSH/SCP, GNU timeout, flock, tar, and checksum utilities. Aspire needs
-rootless Podman, a working Compose provider, OpenSSL, jq, curl, ss, an accessible
-user systemd bus, journalctl, flock, tar, and checksum utilities. Configure
-batch-mode SSH and verified host keys from VM101 to Aspire before running.
-The verifier does not enable lingering, invoke sudo, or change the firewall.
-Aspire must have at least 10 GiB free in its home filesystem.
+The host needs Podman with a Compose provider, Bash, Git, Node.js, OpenSSL 3.5
+or newer, jq, curl, GNU `timeout` and `sha256sum`.
 
-An exclusive VM101 repository lock and Aspire user lock reject concurrent runs.
-Existing InventoryMGR containers (including stopped ones), units and definitions,
-network, database volume, secrets, fixed image tags, backup directory, or listeners
-on 3000/8000 cause refusal. The verifier never stops those resources or prunes
-host-wide state. Compose uses a unique project, fresh database, fresh credentials,
-private backups, and loopback-only allocated ports. Quadlet uses the unchanged
-production names after checking that they are absent.
+The run uses a unique Compose project, a fresh database, fresh credentials,
+private backups, and loopback-only allocated ports. It does not check fixed
+names or ports, so it can run beside another stack such as `just up`. It
+removes only the resources it created, identified by run label and recorded
+IDs, and never prunes host-wide state.
 
-Evidence is private under `.audit/deployment-<run-id>/`: source revision and dirty
-state, source checksums, build logs, image identities, Aspire logs, phase results,
-and cleanup results. `SUCCESS` appears only after deployment checks, evidence
-retrieval, and cleanup all succeed. Build limits are 30 minutes per image,
-transfer/load limits are 10 minutes, startup limits are 15 minutes per phase,
-and HTTP requests have five-second limits. Diagnostic commands have 15-second
-limits and retain at most 100 lines / 5 MiB per stream. Build logs are retained
-separately. Secrets are generated per run and redacted from diagnostic output.
+Evidence is private under `.audit/deployment-<run-id>/`: source revision and
+dirty state, source checksums, build logs, image identities, phase results, and
+cleanup results. `SUCCESS` appears only after the checks, evidence copy, and
+cleanup all succeed. Build limits are 30 minutes per image, startup limits are
+15 minutes, and HTTP requests have five-second limits. Diagnostic commands have
+15-second limits and retain at most 100 lines / 5 MiB per stream. Secrets are
+generated per run and redacted from diagnostic output.
 
-Checks include PostgreSQL revision `0028`, PostgreSQL 18 clients, application UID
-1000, actual running image IDs, direct health, frontend availability, API routing
-through the frontend, and 60 seconds of healthy service state without unexpected
-restarts. After each readiness gate the database TLS checks run: an `openssl s_client -starttls postgres -groups X25519MLKEM768` handshake succeeds and verifies against the run's private CA, a TLS 1.2 handshake and a plaintext TCP login are refused, `pg_stat_ssl` shows every backend connection with `ssl = true`, and `pg_dump` over the local socket works. Each run generates its own CA with `tools/gen-db-certs.sh` (`DB_CERT_DIR` substitutes an existing set) and the verifier needs OpenSSL 3.5 or newer; Quadlet reaches the database from inside the rootless network namespace. Compose also restarts against the same database volume. Quadlet starts
-database, backend, and frontend through explicit readiness gates: this does not
-prove that `After=`/`Requires=` alone provides unattended cold-boot readiness.
+Checks include PostgreSQL revision `0028`, PostgreSQL 18 clients, application
+UID 1000, actual running image IDs, direct health, and 60 seconds of healthy
+service state without unexpected restarts. After each readiness gate the
+database TLS checks run: an `openssl s_client -starttls postgres -groups
+X25519MLKEM768` handshake succeeds and verifies against the run's private CA, a
+TLS 1.2 handshake and a plaintext TCP login are refused, `pg_stat_ssl` shows
+every backend connection with `ssl = true`, and `pg_dump` over the local socket
+works. Each run generates its own CA with `tools/gen-db-certs.sh`
+(`DB_CERT_DIR` substitutes an existing set). The stack is then restarted against
+the same database volume and the checks run again.
 
-Failure evidence is captured before cleanup. Quadlet services are stopped before
-their source files, containers, network, volume, secrets, and backup directory
-are removed. Exact resource identities and staged file hashes protect cleanup.
-The original error and cleanup errors are reported separately.
-
-An interrupted host or forced worker termination can leave an ownership manifest
-under `~/.local/state/inventorymgr-deployment-verification/<run-id>/` on Aspire.
-The next run checks worker liveness and refuses stale state rather than deleting
-by name. Inspect the manifest, worker identity, exact resource IDs, and staged
-file checksums before recovery. Preserve evidence; never use a global prune or
-remove all `inventorymgr*` resources by prefix. Uncertain ownership is a cleanup
-failure, not permission to delete.
+Failure evidence is captured before cleanup. The original error and cleanup
+errors are reported separately. If cleanup cannot prove a resource is its own,
+it reports a cleanup failure and leaves the resource. Preserve evidence; never
+use a global prune or remove all `inventorymgr*` resources by prefix.
 
 | Failure | Evidence / action |
 |---|---|
-| Build failed | Read the corresponding VM101 build log and original command status. |
-| Transfer or load failed | Compare archive checksum and image IDs; inspect `image-load.log`. |
-| Frontend API fails | Check the mode-specific build-time rewrite and backend container DNS. |
-| Backup probe fails | Check rootless UID mapping; do not grant world-write access. |
+| Build failed | Read `backend-build.log` or `postgres-build.log` in the evidence directory. |
+| Backup probe fails | Check container UID mapping; do not grant world-write access. |
 | Migration fails | Read backend diagnostics and `alembic_version`; do not pre-apply SQL to hide it. |
-| Unit not generated | Read `quadlet-generator.log` and user manager diagnostics. |
 | Cleanup fails | Inspect `ownership.tsv` and recorded IDs; leave pre-existing resources untouched. |
 
 ## Post-quantum TLS

@@ -75,9 +75,7 @@ No Python and no shell environment manager are required.
 | End-to-end tests | `just e2e` |
 | Full gate before calling anything done | `just verify` |
 | Security audit | `just audit` |
-| Deployment check, Compose | `just test-deploy-compose` |
-| Deployment check, Quadlet | `just test-deploy-quadlet` |
-| Deployment check, both | `just test-deploy` |
+| Deployment check (Compose, local Podman) | `just test-deploy` |
 
 `just verify` runs all Cargo tests (including the Podman-backed LDAP and
 authentication regressions), the frontend checks, the HTTP parity suite, three
@@ -96,11 +94,10 @@ runner, is rejected.
 service-local, `target` and `node_modules` are excluded, and healthchecks use
 `127.0.0.1`. Quadlet unit files are in `quadlet/`.
 
-`just test-deploy` builds the images on a Linux build host, transfers the exact
-images to the Aspire test host, and verifies both Compose and Quadlet there. It
-refuses to run if InventoryMGR resources already exist, rather than stopping or
-replacing them. For SSH and host prerequisites, private evidence, and cleanup
-behaviour, see the
+`just test-deploy` builds the database and backend images and verifies the
+Compose stack on this machine's Podman. It uses unique names and allocated
+ports and removes only the resources it created. For prerequisites, private
+evidence, and cleanup behaviour, see the
 [deployment verification runbook](docs/RUNBOOK.md#deployment-verification).
 
 ## How it is built

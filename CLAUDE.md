@@ -23,7 +23,7 @@ All via `just` (see `justfile`):
 - Lint: `cd backend-rust && cargo clippy --locked`; `cd frontend && pnpm run lint` (eslint + `tsc --noEmit`).
 - `just e2e` runs the isolated Rust browser runner (`tools/run-rust-e2e.sh`).
 - `just verify` is the full gate. Run it before calling work done.
-- Deploy checks: `just test-deploy [compose|quadlet]`; `bash tools/verify-deployment.sh local` runs the Compose checks on this machine's Podman. `bash tools/test-env-certs.sh` checks `just env` certificate generation.
+- Deploy checks: `just test-deploy` (same as `bash tools/verify-deployment.sh local`) runs the Compose checks on this machine's Podman. `bash tools/test-env-certs.sh` checks `just env` certificate generation.
 
 ## Architecture
 
