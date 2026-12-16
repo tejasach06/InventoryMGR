@@ -32,7 +32,7 @@ impl Database {
             "127.0.0.1::5432",
             "--env",
             "POSTGRES_HOST_AUTH_METHOD=trust",
-            "docker.io/library/postgres:17-bookworm@sha256:858bb5e98eed02eb8cafbcdc007f9a65d1b613972028944a8ec2133ccaf80d27",
+            "docker.io/library/postgres:18-trixie@sha256:32f5fdbf4d27ebe0d4552313126a593400f40b21bff207e43617b2305838bce3",
         ]);
         let database = Self(name);
         let binding = Self::command(&["port", &database.0, "5432/tcp"]);
@@ -61,7 +61,7 @@ impl Database {
             settings: Arc::new(Settings {
                 app_env: "test".into(),
                 database_url: url,
-                jwt_secret: "ipmap-regression-fixture-key-not-production".into(),
+                jwt_secret: "ipmap-regression-fixture-key-not-production".into(), encryption_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".into(),
                 session_cookie_name: "session".into(),
                 csrf_cookie_name: "csrf".into(),
                 secure_cookies: false,
@@ -91,7 +91,7 @@ impl Database {
             settings: Arc::new(Settings {
                 app_env: "test".into(),
                 database_url: url,
-                jwt_secret: "ipmap-regression-fixture-key-not-production".into(),
+                jwt_secret: "ipmap-regression-fixture-key-not-production".into(), encryption_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".into(),
                 session_cookie_name: "session".into(),
                 csrf_cookie_name: "csrf".into(),
                 secure_cookies: false,
@@ -161,7 +161,7 @@ async fn migration_empty_database_and_schema_verification() {
         .fetch_one(&state.pool)
         .await
         .unwrap();
-    assert_eq!(version, "0028");
+    assert_eq!(version, "0029");
 
     let exists: bool = sqlx::query_scalar("SELECT to_regclass('public.vm_ip_mappings') IS NOT NULL")
         .fetch_one(&state.pool)
@@ -228,7 +228,7 @@ async fn migration_from_0025_preserves_rows_and_zero_inferred_pairs() {
         .fetch_one(&mut *conn)
         .await
         .unwrap();
-    assert_eq!(version, "0028");
+    assert_eq!(version, "0029");
 
     // Existing rows preserved
     let net_count: i64 = sqlx::query_scalar("SELECT count(*) FROM vm_networks WHERE vm_id=$1")
@@ -251,6 +251,12 @@ async fn load_historical_schema(conn: &mut sqlx::PgConnection, version: &str) {
     let marker = format!("-- Running upgrade {version} -> ");
     let schema = if version == "0027" {
         SCHEMA
+    } else if version == "0028" {
+        concat!(
+            include_str!("../../../migrations/0001_inventory_schema.sql"),
+            "\n",
+            include_str!("../../../migrations/0028_vm_networks_ip_address_role.sql"),
+        )
     } else {
         let offset = SCHEMA.find(&marker).expect("historical migration boundary");
         format!("{}\nCOMMIT;", &SCHEMA[..offset]).leak()
@@ -319,7 +325,7 @@ async fn migration_0026_to_0027_handles_preexisting_leftover_receipts_table_safe
 
     let revision: String = sqlx::query_scalar("SELECT version_num FROM alembic_version")
         .fetch_one(&pool).await.unwrap();
-    assert_eq!(revision, "0028");
+    assert_eq!(revision, "0029");
 
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM vm_deletion_receipts")
         .fetch_one(&pool).await.unwrap();
@@ -338,7 +344,7 @@ async fn migration_from_0027_adds_duplicate_ip_index() {
 
     let revision: String = sqlx::query_scalar("SELECT version_num FROM alembic_version")
         .fetch_one(&pool).await.unwrap();
-    assert_eq!(revision, "0028");
+    assert_eq!(revision, "0029");
     let definition: String = sqlx::query_scalar(
         "SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND indexname='ix_vm_networks_ip_address_role'",
     ).fetch_one(&pool).await.unwrap();
@@ -346,6 +352,40 @@ async fn migration_from_0027_adds_duplicate_ip_index() {
         definition,
         "CREATE INDEX ix_vm_networks_ip_address_role ON public.vm_networks USING btree (ip_address, role)"
     );
+}
+
+#[tokio::test]
+async fn migration_from_0028_drops_redundant_index_and_dropdown_timestamps() {
+    let (_db, pool, _url) = Database::start_raw().await;
+    let mut conn = pool.acquire().await.unwrap();
+    load_historical_schema(&mut conn, "0028").await;
+    drop(conn);
+
+    crate::db::migrate(&pool).await.unwrap();
+    crate::db::migrate(&pool).await.unwrap();
+
+    let revision: String = sqlx::query_scalar("SELECT version_num FROM alembic_version")
+        .fetch_one(&pool).await.unwrap();
+    assert_eq!(revision, "0029");
+
+    let redundant_index_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname='public' AND tablename='users' AND indexname='ix_users_email')",
+    ).fetch_one(&pool).await.unwrap();
+    assert!(!redundant_index_exists, "ix_users_email should be dropped");
+
+    let unique_index_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname='public' AND tablename='users' AND indexname='users_email_key')",
+    ).fetch_one(&pool).await.unwrap();
+    assert!(unique_index_exists, "users_email_key unique index must remain");
+
+    let dropped_cols: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='dropdown_options' AND column_name IN ('created_at', 'updated_at')",
+    ).fetch_one(&pool).await.unwrap();
+    assert_eq!(dropped_cols, 0, "dropdown_options timestamp columns should be dropped");
+
+    let option_count: i64 = sqlx::query_scalar("SELECT count(*) FROM dropdown_options")
+        .fetch_one(&pool).await.unwrap();
+    assert!(option_count > 0, "seeded dropdown_options rows must be preserved");
 }
 
 #[tokio::test]

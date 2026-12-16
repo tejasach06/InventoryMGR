@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub type Result<T, E = Box<dyn std::error::Error + Send + Sync>> = std::result::Result<T, E>;
-pub const POSTGRES_IMAGE: &str = "docker.io/library/postgres:17-bookworm@sha256:858bb5e98eed02eb8cafbcdc007f9a65d1b613972028944a8ec2133ccaf80d27";
+pub const POSTGRES_IMAGE: &str = "docker.io/library/postgres:18-trixie@sha256:32f5fdbf4d27ebe0d4552313126a593400f40b21bff207e43617b2305838bce3";
 
 pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf()
@@ -54,9 +54,16 @@ pub fn write_json(path: impl AsRef<Path>, value: &serde_json::Value) -> Result<(
     Ok(())
 }
 
+fn slashed(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// A disposable PostgreSQL that, like the bundled database, accepts TCP only over TLS 1.3 with the hybrid group.
+/// Its private CA and server certificate come from `tools/gen-db-certs.sh`; clients verify them with `url`.
 pub struct Container {
     pub name: String,
     pub port: u16,
+    certs: PathBuf,
 }
 
 impl Container {
@@ -65,8 +72,20 @@ impl Container {
     }
 
     pub fn start_with_image(image: &str) -> Result<Self> {
-        let mut owned = Self { name: format!("inventorymgr-rust-parity-{}", token(6)), port: 0 };
-        command(&["podman", "run", "--detach", "--name", &owned.name, "--publish", "127.0.0.1::5432", "--env", "POSTGRES_HOST_AUTH_METHOD=trust", image])?;
+        let certs = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("tls-{}", token(6)));
+        command(&[&std::env::var("TEST_BASH").unwrap_or_else(|_| "bash".into()), &slashed(&root().join("tools/gen-db-certs.sh")), &slashed(&certs)])?;
+        let mut owned = Self { name: format!("inventorymgr-rust-parity-{}", token(6)), port: 0, certs };
+        let postgres = root().join("postgres");
+        let mount = |source: PathBuf, target: &str| format!("{}:{target}:ro,z", slashed(&source));
+        command(&[
+            "podman", "run", "--detach", "--name", &owned.name, "--publish", "127.0.0.1::5432",
+            "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "--env", "PG_HBA_FILE=/etc/postgresql/pg_hba.test.conf",
+            "--volume", &mount(owned.certs.join("server.crt"), "/run/secrets/db_server_crt"),
+            "--volume", &mount(owned.certs.join("server.key"), "/run/secrets/db_server_key"),
+            "--volume", &mount(postgres.join("pg-tls-entrypoint.sh"), "/usr/local/bin/pg-tls-entrypoint.sh"),
+            "--volume", &mount(postgres.join("pg_hba.test.conf"), "/etc/postgresql/pg_hba.test.conf"),
+            "--entrypoint", "pg-tls-entrypoint.sh", image, "postgres",
+        ])?;
         let published = command(&["podman", "port", &owned.name, "5432/tcp"])?;
         owned.port = published.rsplit(':').next().ok_or("Missing PostgreSQL port")?.parse()?;
         for _ in 0..100 {
@@ -88,7 +107,13 @@ impl Container {
     }
 
     pub fn url(&self, db: &str) -> String {
-        format!("postgresql://postgres@127.0.0.1:{}/{db}", self.port)
+        let ca = self.certs.join("ca.crt");
+        url::Url::parse_with_params(
+            &format!("postgresql://postgres@127.0.0.1:{}/{db}", self.port),
+            [("sslmode", "verify-full"), ("sslrootcert", &*ca.to_string_lossy())],
+        )
+        .expect("a loopback PostgreSQL URL is valid")
+        .into()
     }
 
     pub fn env(&self, db: &str, port: u16, backup: &Path) -> HashMap<String, String> {
@@ -116,6 +141,7 @@ impl Container {
 impl Drop for Container {
     fn drop(&mut self) {
         let _ = Command::new("podman").args(["rm", "-f", &self.name]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let _ = fs::remove_dir_all(&self.certs);
     }
 }
 

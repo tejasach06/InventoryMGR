@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultVmFormValues, validateVmFormInput, vmFormSchema } from '../lib/vmForm';
+import { emptyVmFormValues, validateVmFormInput, vmFormSchema } from '../lib/vmForm';
 
 // Defaults start blank (environment, CPU cores, memory) so a new VM needs explicit choices.
-const validBase = () => ({ ...createDefaultVmFormValues(), environment: 'production' as const, cpu_cores: '2', memory_mb: '4' });
+const validBase = () => ({ ...emptyVmFormValues(), environment: 'production' as const, cpu_cores: '2', memory_mb: '4' });
 
 describe('vmFormSchema', () => {
   it.each(['', 'unknown', null, undefined])('rejects unwritable status %s', (status) => {
@@ -95,7 +95,7 @@ describe('vmFormSchema', () => {
 
   it('reports actionable validation errors for blank required fields, negative numbers, and bad dates', () => {
     const parsed = validateVmFormInput({
-      ...createDefaultVmFormValues(),
+      ...emptyVmFormValues(),
       name: '   ',
       cluster: '',
       cpu_cores: '-1',
@@ -114,7 +114,7 @@ describe('vmFormSchema', () => {
   });
 
   it('requires an explicit environment and at least 1 CPU core and 1 GB of memory', () => {
-    const blank = validateVmFormInput({ ...createDefaultVmFormValues(), name: 'vm', cluster: 'c', status: 'running' });
+    const blank = validateVmFormInput({ ...emptyVmFormValues(), name: 'vm', cluster: 'c', status: 'running' });
     expect(blank.errors).toMatchObject({
       environment: 'Select an environment.',
       cpu_cores: 'CPU cores must be at least 1.',

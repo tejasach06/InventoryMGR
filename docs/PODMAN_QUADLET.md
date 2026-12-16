@@ -10,18 +10,24 @@ systemd-managed Podman containers (rootless). Unit files live in `quadlet/`.
 | `inventorymgr.network` | Podman network for frontend and backend. |
 | `inventorymgr-db.network` | Internal Podman network for backend and database (`Internal=true`). |
 | `inventorymgr-pgdata.volume` | Named volume for Postgres data. |
-| `inventorymgr-db.container` | `localhost/inventorymgr-postgres:latest` (official `postgres:17-alpine` with rebuilt `gosu`; see `postgres/Dockerfile`). |
+| `inventorymgr-db.container` | `localhost/inventorymgr-postgres:latest` (official `postgres:18-alpine` with rebuilt `gosu`; see `postgres/Dockerfile`). |
 | `inventorymgr-backend.container` | Rust backend; depends on `inventorymgr-db.service`. |
 | `inventorymgr-frontend.container` | Next.js frontend; depends on `inventorymgr-backend.service`. |
 
-The database consumes `inventorymgr-postgres-password`. The backend consumes
-`inventorymgr-jwt-secret` and `inventorymgr-database-url` as environment secrets.
+The database consumes `inventorymgr-postgres-password` and mounts the TLS pair
+`inventorymgr-db-server-crt` / `inventorymgr-db-server-key` (it refuses to start
+without them). The backend mounts the CA `inventorymgr-db-ca` and consumes
+`inventorymgr-jwt-secret`, `inventorymgr-encryption-key` (the AES-256-GCM key for
+stored secrets) and `inventorymgr-database-url` (which must set
+`sslmode=verify-full&sslrootcert=/run/secrets/db_ca`) as environment secrets.
 The frontend has no `Secret=` directives.
 
 ## First-time setup
 
 ```
-just quadlet-secrets    # creates inventorymgr-jwt-secret, -postgres-password,
+just quadlet-secrets    # creates inventorymgr-jwt-secret, -encryption-key, -postgres-password,
+                         # -db-ca, -db-server-crt, -db-server-key (certs/ from
+                         # tools/gen-db-certs.sh),
                          # -database-url Podman secrets (idempotent)
 just build-prod          # builds postgres, backend, then frontend
 ```
@@ -54,7 +60,7 @@ automatically on `daemon-reload`.
 Podman secrets are immutable once created. To rotate:
 
 ```
-podman secret rm inventorymgr-jwt-secret
+podman secret rm inventorymgr-jwt-secret   # or inventorymgr-encryption-key (re-enter the LDAP bind password afterwards)
 just quadlet-secrets
 systemctl --user restart inventorymgr-backend.service
 ```
@@ -73,13 +79,8 @@ Use Quadlet for a systemd-managed host deployment with secrets and
 
 ## Deployment verification
 
-Run `just test-deploy-quadlet` from VM101 to build images and verify the unchanged
-checked-in units under Aspire's existing rootless user. The verifier refuses
-occupied fixed names or ports, creates fresh secrets and storage, checks image
-identity and frontend API routing, captures diagnostics, and stops units before
-removing only its own resources. This uses explicit readiness-gated startup; it
-does not prove unattended boot ordering.
-
-`just test-deploy` verifies Compose first, cleans it up, then verifies Quadlet.
-See [the runbook](./RUNBOOK.md#deployment-verification) for prerequisites and
-failure recovery.
+The automated Quadlet check ran on the Aspire host, which is decommissioned, so
+the checked-in units have no automated deployment check now. `just test-deploy`
+verifies the Compose stack on the local Podman; see
+[the runbook](./RUNBOOK.md#deployment-verification). Verify Quadlet changes by
+hand on a systemd host before relying on them.

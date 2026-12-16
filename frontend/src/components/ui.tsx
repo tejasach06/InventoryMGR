@@ -98,7 +98,7 @@ export function Badge({
 }
 
 /* PageHeader */
-export interface PageHeaderProps {
+interface PageHeaderProps {
   title: string;
   context?: ReactNode;
   eyebrow?: ReactNode;
@@ -461,7 +461,7 @@ export function RemoveButton({ onClick, label, disabled = false }: { onClick: ()
   );
 }
 
-export function slugifyTitle(title: string): string {
+function slugifyTitle(title: string): string {
   return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 }
 
@@ -617,11 +617,7 @@ export function UsageBar({ pct, over, compact = false }: { pct: number | null; o
       <div className={compact ? 'w-24' : 'flex-1'}>
         <ProgressBar value={pct ?? 0} label="Storage usage" colorVar={colorVar} />
       </div>
-      <span className={cn(
-        monoClass,
-        'tabular-nums',
-        compact ? 'text-sm text-[var(--color-text-secondary)]' : 'w-14 text-right font-semibold',
-      )}>
+      <span className={cn(monoClass, 'tabular-nums', compact ? 'text-sm text-[var(--color-text-secondary)]' : 'w-14 text-right font-semibold')}>
         {pct === null ? '—' : `${pct}%`}
       </span>
     </div>

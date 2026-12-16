@@ -325,14 +325,14 @@ describe('apiRequest', () => {
     fetchMock.mockResolvedValue(fakeResponse({ status: 200, body: '{}' }));
     await vmsApi.getVm('a/b?c#d');
     expect(lastFetchCall()[0]).toBe('/api/vms/a%2Fb%3Fc%23d');
-    await clustersApi.updateNode('c/1', 'n/2', { name: 'x' });
+    await clustersApi.deleteNode('c/1', 'n/2');
     expect(lastFetchCall()[0]).toBe('/api/clusters/c%2F1/nodes/n%2F2');
     await storageApi.deleteLun('v/1', 'l/2');
     expect(lastFetchCall()[0]).toBe('/api/storage/volumes/v%2F1/luns/l%2F2');
     await authApi.deleteUser('u/1');
     expect(lastFetchCall()[0]).toBe('/api/users/u%2F1');
-    await importsApi.getImport('i/1');
-    expect(lastFetchCall()[0]).toBe('/api/imports/i%2F1');
+    await importsApi.commitImport('i/1');
+    expect(lastFetchCall()[0]).toBe('/api/imports/i%2F1/commit');
     await settingsApi.getColumnPreferences('p/1');
     expect(lastFetchCall()[0]).toBe('/api/user/preferences/p%2F1');
   });
@@ -392,7 +392,6 @@ describe('api client methods', () => {
       { run: () => authApi.updateUser('u1', { role: 'admin' }), url: '/api/users/u1', method: 'PATCH' },
       { run: () => vmsApi.getVm('v1'), url: '/api/vms/v1', method: 'GET' },
       { run: () => vmsApi.deleteVm('v1'), url: '/api/vms/v1', method: 'DELETE' },
-      { run: () => importsApi.getImport('i1'), url: '/api/imports/i1', method: 'GET' },
       { run: () => importsApi.commitImport('i1'), url: '/api/imports/i1/commit', method: 'POST' },
       { run: () => vmsApi.listVmOwners(), url: '/api/vms/owners', method: 'GET' },
       { run: () => settingsApi.getDropdownOptions(), url: '/api/settings/options', method: 'GET' },
@@ -411,7 +410,6 @@ describe('api client methods', () => {
       { run: () => clustersApi.updateCluster('c1', { name: 'c2' }), url: '/api/clusters/c1', method: 'PATCH' },
       { run: () => clustersApi.deleteCluster('c1'), url: '/api/clusters/c1', method: 'DELETE' },
       { run: () => clustersApi.addNode('c1', { name: 'n1' }), url: '/api/clusters/c1/nodes', method: 'POST' },
-      { run: () => clustersApi.updateNode('c1', 'n1', { name: 'n2' }), url: '/api/clusters/c1/nodes/n1', method: 'PATCH' },
       { run: () => clustersApi.deleteNode('c1', 'n1'), url: '/api/clusters/c1/nodes/n1', method: 'DELETE' },
       { run: () => dashboardApi.getDashboard(), url: '/api/dashboard', method: 'GET' },
       { run: () => dashboardApi.getReportSummary(), url: '/api/reports/summary', method: 'GET' },
@@ -421,13 +419,6 @@ describe('api client methods', () => {
       { run: () => vmsApi.listVmNodes(), url: '/api/vms/nodes', method: 'GET' },
       { run: () => vmsApi.listVmApplications(), url: '/api/vms/applications', method: 'GET' },
       { run: () => vmsApi.listVmTags(), url: '/api/vms/tags', method: 'GET' },
-      { run: () => vmsApi.listDisks('v1'), url: '/api/vms/v1/disks', method: 'GET' },
-      { run: () => vmsApi.addDisk('v1', { disk_name: 'disk1', size_gb: 10, storage_name: null, storage_type: null, sort_order: 0 }), url: '/api/vms/v1/disks', method: 'POST' },
-      { run: () => vmsApi.deleteDisk('v1', 'd1'), url: '/api/vms/v1/disks/d1', method: 'DELETE' },
-      { run: () => vmsApi.listNetworks('v1'), url: '/api/vms/v1/networks', method: 'GET' },
-      { run: () => vmsApi.addNetwork('v1', { ip_address: '10.0.0.1', role: 'private', sort_order: 0 }), url: '/api/vms/v1/networks', method: 'POST' },
-      { run: () => vmsApi.deleteNetwork('v1', 'n1'), url: '/api/vms/v1/networks/n1', method: 'DELETE' },
-      { run: () => vmsApi.listApplications('v1'), url: '/api/vms/v1/applications', method: 'GET' },
       { run: () => vmsApi.addApplication('v1', { app_name: 'app', app_owner: null, description: null }), url: '/api/vms/v1/applications', method: 'POST' },
       { run: () => vmsApi.deleteApplication('v1', 'a1'), url: '/api/vms/v1/applications/a1', method: 'DELETE' },
       { run: () => vmsApi.getAuditLog('v1'), url: '/api/vms/v1/audit?limit=50', method: 'GET' },

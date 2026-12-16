@@ -39,9 +39,11 @@ pub(crate) fn csv_text(value:String)->String{
   let candidate=value.trim_start_matches(' ');
   if candidate.starts_with(['=','+','-','@','\t','\r','\n']){format!("'{value}")}else{value}
 }
-fn csv(rows:&[Row],headers:&[&str])->Result<Vec<u8>,ApiError>{
-  let mut writer=csv::WriterBuilder::new().terminator(csv::Terminator::CRLF).from_writer(Vec::new());writer.write_record(headers).map_err(|e|ApiError::internal(e.to_string()))?;
-  for(_,row)in rows{writer.write_record(row.iter().cloned().map(csv_text)).map_err(|e|ApiError::internal(e.to_string()))?;}
+pub(crate) fn write_csv<I,R>(headers:&[&str],rows:I)->Result<Vec<u8>,ApiError>
+where I:IntoIterator<Item=R>,R:IntoIterator<Item=String>{
+  let mut writer=csv::WriterBuilder::new().terminator(csv::Terminator::CRLF).from_writer(Vec::new());
+  writer.write_record(headers).map_err(|e|ApiError::internal(e.to_string()))?;
+  for row in rows{writer.write_record(row.into_iter().map(csv_text)).map_err(|e|ApiError::internal(e.to_string()))?;}
   writer.into_inner().map_err(|e|ApiError::internal(e.to_string()))
 }
 pub async fn export(State(s):State<AppState>,_:Viewer,RawQuery(raw):RawQuery)->Result<Response,ApiError>{
@@ -54,7 +56,7 @@ pub async fn export(State(s):State<AppState>,_:Viewer,RawQuery(raw):RawQuery)->R
   let rows=table(&vms,&cols,per_disk);
   if format=="json"{return Ok(Json(json!({"total":total,"columns":cols,"rows":rows.into_iter().map(|(_,r)|r).collect::<Vec<_>>()})).into_response());}
   let(bytes,media,filename)=if format=="csv"{
-   (csv(&rows,&cols)?,"text/csv; charset=utf-8","vm-inventory.csv")
+   (write_csv(&cols,rows.iter().map(|(_,r)|r.iter().cloned()))?,"text/csv; charset=utf-8","vm-inventory.csv")
   }else{(xlsx(&rows,&cols)?,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","vm-inventory.xlsx")};
   Ok((StatusCode::OK,[(header::CONTENT_TYPE,media.to_owned()),(header::CONTENT_DISPOSITION,format!("attachment; filename=\"{filename}\""))],bytes).into_response())
 }
@@ -84,7 +86,7 @@ fn xlsx(rows:&[Row],headers:&[&str])->Result<Vec<u8>,ApiError>{
  #[test]fn csv_export_does_not_emit_formula_cells(){
   let vm=json!({"name":"  =HYPERLINK(\"https://example.invalid\")","tags":[],"disks":[],"networks":[],"applications":[]});
   let headers=all_columns();
-  let bytes=csv(&table(&[vm],&headers,false),&headers).unwrap();
+  let vms=[vm];let rows=table(&vms,&headers,false);let bytes=write_csv(&headers,rows.iter().map(|(_,r)|r.iter().cloned())).unwrap();
   let mut reader=csv::Reader::from_reader(bytes.as_slice());
   let row=reader.records().next().unwrap().unwrap();
   assert_eq!(&row[0],"'  =HYPERLINK(\"https://example.invalid\")");

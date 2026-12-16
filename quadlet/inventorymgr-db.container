@@ -9,6 +9,8 @@ Volume=inventorymgr-pgdata.volume:/var/lib/postgresql/data
 Environment=POSTGRES_USER=inventorymgr
 Environment=POSTGRES_DB=inventorymgr
 Secret=inventorymgr-postgres-password,type=env,target=POSTGRES_PASSWORD
+Secret=inventorymgr-db-server-crt,type=mount,target=db_server_crt
+Secret=inventorymgr-db-server-key,type=mount,target=db_server_key
 HealthCmd=pg_isready -U inventorymgr
 HealthInterval=5s
 HealthTimeout=5s

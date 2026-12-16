@@ -1,5 +1,5 @@
 import { API_PREFIX, apiBlob, apiRequest } from './core';
-import type { Application, AuditLogEntry, BulkPatch, BulkResult, Disk, DueVm, DuplicateIp, ExportPreview, Network, Vm, VmList, VmPayload } from './types';
+import type { Application, AuditLogEntry, BulkPatch, BulkResult, DueVm, DuplicateIp, ExportPreview, Vm, VmList, VmPayload } from './types';
 
 export const vms = {
   listVms: (params: URLSearchParams) => apiRequest<VmList>(`/vms?${params.toString()}`),
@@ -28,19 +28,6 @@ export const vms = {
   listVmOsDistributions: () => apiRequest<string[]>('/vms/os-distributions'),
   listVmSuggestions: () => apiRequest<Record<string, string[]>>('/vms/suggestions'),
 
-  listDisks: (vmId: string) => apiRequest<Disk[]>(`/vms/${encodeURIComponent(vmId)}/disks`),
-  addDisk: (vmId: string, payload: Omit<Disk, 'id' | 'vm_id'>) =>
-    apiRequest<Disk>(`/vms/${encodeURIComponent(vmId)}/disks`, { method: 'POST', json: payload }),
-  deleteDisk: (vmId: string, diskId: string) =>
-    apiRequest<null>(`/vms/${encodeURIComponent(vmId)}/disks/${encodeURIComponent(diskId)}`, { method: 'DELETE' }),
-
-  listNetworks: (vmId: string) => apiRequest<Network[]>(`/vms/${encodeURIComponent(vmId)}/networks`),
-  addNetwork: (vmId: string, payload: Omit<Network, 'id' | 'vm_id'>) =>
-    apiRequest<Network>(`/vms/${encodeURIComponent(vmId)}/networks`, { method: 'POST', json: payload }),
-  deleteNetwork: (vmId: string, networkId: string) =>
-    apiRequest<null>(`/vms/${encodeURIComponent(vmId)}/networks/${encodeURIComponent(networkId)}`, { method: 'DELETE' }),
-
-  listApplications: (vmId: string) => apiRequest<Application[]>(`/vms/${encodeURIComponent(vmId)}/applications`),
   addApplication: (vmId: string, payload: Omit<Application, 'id' | 'vm_id'>) =>
     apiRequest<Application>(`/vms/${encodeURIComponent(vmId)}/applications`, { method: 'POST', json: payload }),
   deleteApplication: (vmId: string, appId: string) =>

@@ -28,9 +28,7 @@ pub fn router() -> Router<AppState> {
         .route("/notifications/duplicate-ips", get(reporting::duplicate_ips))
 }
 
-pub(super) fn db_error(error: sqlx::Error) -> crate::api::deps::ApiError {
-    crate::api::deps::ApiError::internal(error.to_string())
-}
+pub(super) use crate::api::deps::db_error;
 
 pub(super) async fn setting(pool: &sqlx::PgPool, key: &str, default: &str) -> Result<String, crate::api::deps::ApiError> {
     Ok(sqlx::query_scalar::<_, String>("SELECT value FROM app_settings WHERE key=$1")

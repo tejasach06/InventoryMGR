@@ -12,8 +12,6 @@ export const clusters = {
 
   addNode: (clusterId: string, payload: NodePayload) =>
     apiRequest<PhysicalNode>(`/clusters/${encodeURIComponent(clusterId)}/nodes`, { method: 'POST', json: payload }),
-  updateNode: (clusterId: string, nodeId: string, payload: Partial<NodePayload>) =>
-    apiRequest<PhysicalNode>(`/clusters/${encodeURIComponent(clusterId)}/nodes/${encodeURIComponent(nodeId)}`, { method: 'PATCH', json: payload }),
   deleteNode: (clusterId: string, nodeId: string) =>
     apiRequest<null>(`/clusters/${encodeURIComponent(clusterId)}/nodes/${encodeURIComponent(nodeId)}`, { method: 'DELETE' }),
 };

@@ -1,6 +1,6 @@
 export const API_PREFIX = '/api';
 
-export function readCookie(name: string): string | null {
+function readCookie(name: string): string | null {
   const prefix = `${name}=`;
   for (const part of document.cookie.split(';')) {
     const value = part.trim();
@@ -9,7 +9,7 @@ export function readCookie(name: string): string | null {
   return null;
 }
 
-export function isStateChanging(method: string): boolean {
+function isStateChanging(method: string): boolean {
   return method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
 }
 
@@ -25,7 +25,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function parseResponse(response: Response): Promise<unknown> {
+async function parseResponse(response: Response): Promise<unknown> {
   if (response.status === 204) return null;
   const text = await response.text();
   if (!text) return null;
