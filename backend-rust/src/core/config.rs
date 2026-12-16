@@ -74,7 +74,9 @@ impl Settings {
             backup_dir: get("BACKUP_DIR", "./backups"),
             pg_bin_dir: get("PG_BIN_DIR", ""),
             host: get("HOST", "0.0.0.0"),
-            port: get("PORT", "8000").parse().unwrap_or(8000),
+            port: get("PORT", "8000")
+                .parse()
+                .unwrap_or_else(|e| panic!("PORT must be a valid port number (0-65535): {e}")),
         }
     }
 }
@@ -114,5 +116,15 @@ mod tests {
     #[should_panic(expected = "COOKIE_SECURE")]
     fn invalid_cookie_secure_panics() {
         settings(&[("APP_ENV", "test"), ("COOKIE_SECURE", "maybe")]);
+    }
+    #[test]
+    #[should_panic(expected = "PORT")]
+    fn invalid_port_panics() {
+        settings(&[("APP_ENV", "test"), ("PORT", "not-a-port")]);
+    }
+    #[test]
+    #[should_panic(expected = "PORT")]
+    fn out_of_range_port_panics() {
+        settings(&[("APP_ENV", "test"), ("PORT", "70000")]);
     }
 }

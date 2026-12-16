@@ -96,8 +96,8 @@ async fn list_vms(State(s):State<AppState>,_:Viewer,RawQuery(raw):RawQuery)->Res
  };
  Ok(Json(json!({"items":items,"total":total,"limit":limit,"offset":offset,"version":version})))
 }
-async fn create_vm(State(s):State<AppState>,u:Editor,_csrf:Csrf,ValidatedJson(v):ValidatedJson<Value>)->Result<(StatusCode,Json<Value>),ApiError>{Ok((StatusCode::CREATED,Json(mutate_vm(&s.pool,None,v,u.0.id).await?)))}
-async fn patch_vm(State(s):State<AppState>,u:Editor,_csrf:Csrf,InventoryId(id):InventoryId,ValidatedJson(v):ValidatedJson<Value>)->Result<Json<Value>,ApiError>{Ok(Json(mutate_vm(&s.pool,Some(id),v,u.0.id).await?))}
+async fn create_vm(State(s):State<AppState>,u:Editor,_csrf:Csrf,ValidatedJson(v):ValidatedJson<Value>)->Result<(StatusCode,Json<Value>),ApiError>{Ok((StatusCode::CREATED,Json(mutate_vm(&s.pool,None,v,u.0.id,None).await?)))}
+async fn patch_vm(State(s):State<AppState>,u:Editor,_csrf:Csrf,InventoryId(id):InventoryId,ValidatedJson(v):ValidatedJson<Value>)->Result<Json<Value>,ApiError>{Ok(Json(mutate_vm(&s.pool,Some(id),v,u.0.id,None).await?))}
 async fn get_vm(State(s):State<AppState>,_:Viewer,InventoryId(id):InventoryId)->Result<Json<Value>,ApiError>{let mut c=s.pool.acquire().await.map_err(db_error)?;Ok(Json(vm_detail(&mut c,id).await?))}
 
 struct DeletionAdmin(Uuid);
@@ -146,6 +146,7 @@ impl JsonSchema for BulkDeleteVms {
         ("request_id", false, FieldKind::String),
         ("version", false, FieldKind::String),
     ];
+    const NULLABLE: &'static [&'static str] = &["request_id", "version"];
 }
 
 async fn bulk_delete_vms(
@@ -289,7 +290,8 @@ async fn clone_vm(State(s):State<AppState>,u:Editor,_csrf:Csrf,InventoryId(id):I
  let mut tx=s.pool.begin().await.map_err(db_error)?;
  lock_vm(&mut tx,id).await?;
  let mut old=vm_detail(&mut tx,id).await?;
- old["name"]=json!(format!("{}-copy",old["name"].as_str().unwrap()));
+ let base_name: String = old["name"].as_str().unwrap().chars().take(250).collect();
+ old["name"]=json!(format!("{base_name}-copy"));
  old["external_id"]=Value::Null;
  let v=write(&mut tx,VM,None,None,old.clone(),u.0.id).await?;
  let new_id=Uuid::parse_str(v["id"].as_str().unwrap()).unwrap();
@@ -316,13 +318,9 @@ async fn bulk(State(s):State<AppState>,u:Editor,_csrf:Csrf,ValidatedJson(payload
  if targets.len()>1000{return Err(ApiError::invalid(format!("{} VMs matched; bulk edit is limited to 1000",targets.len())));}
  let mut updated=0;let mut failed=Vec::new();
  for id in targets{
-  let mut values=request.patch.clone();
-  if !request.adds.is_empty()||!request.removes.is_empty(){
-   let mut c=s.pool.acquire().await.map_err(db_error)?;let old=row(&mut c,VM,id,None).await?;
-   let mut tags:Vec<String>=old["tags"].as_array().unwrap().iter().filter_map(Value::as_str).filter(|t|!request.removes.iter().any(|r|r.eq_ignore_ascii_case(t))).map(str::to_owned).collect();
-   let existing=tags.clone();for t in &request.adds{if !existing.iter().any(|e|e.eq_ignore_ascii_case(t)){tags.push(t.clone());}}values["tags"]=json!(tags);
-  }
-  let outcome=match mutate_vm(&s.pool,Some(id),values,u.0.id).await{Ok(_)=>if request.app_adds.is_empty()&&request.app_removes.is_empty(){Ok(())}else{bulk_applications(&s.pool,id,&request.app_adds,&request.app_removes).await},Err(e)=>Err(e)};
+  let tag_ops = (!request.adds.is_empty() || !request.removes.is_empty())
+   .then_some((request.adds.as_slice(), request.removes.as_slice()));
+  let outcome=match mutate_vm(&s.pool,Some(id),request.patch.clone(),u.0.id,tag_ops).await{Ok(_)=>if request.app_adds.is_empty()&&request.app_removes.is_empty(){Ok(())}else{bulk_applications(&s.pool,id,&request.app_adds,&request.app_removes).await},Err(e)=>Err(e)};
   match outcome{Ok(())=>updated+=1,Err(e)=>failed.push(json!({"id":id,"message":if e.message.is_empty(){e.detail.map(|v|v.to_string()).unwrap_or_default()}else{e.message}}))}
  }
  Ok(Json(json!({"updated":updated,"failed":failed})))
