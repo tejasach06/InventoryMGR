@@ -13,10 +13,14 @@ HealthCmd=pg_isready -U inventorymgr
 HealthInterval=5s
 HealthTimeout=5s
 HealthRetries=5
+Notify=healthy
+NoNewPrivileges=true
 
 [Service]
 Restart=always
 TimeoutStartSec=900
+MemoryMax=512M
+CPUQuota=100%
 
 [Install]
 WantedBy=default.target

@@ -178,6 +178,17 @@ COMMIT;
 
 Then set `POSTGRES_PASSWORD` (bootstrap superuser) and `APP_DB_PASSWORD` (the app role, defaults to `POSTGRES_PASSWORD` when unset) in `.env`, and rotate the superuser password with `ALTER ROLE inventorymgr PASSWORD '...'`. Verified on a database with 91 VM rows: afterwards the app role is `NOSUPERUSER`, owns the database and every table in `public`, and no data changes.
 
+### Rotating `APP_DB_PASSWORD` on an existing install
+
+Existing installs created before `just env` generated a separate `APP_DB_PASSWORD` have `inventorymgr_app` using the same password as `inventorymgr`. Compose still falls back to `POSTGRES_PASSWORD` when `APP_DB_PASSWORD` is unset so existing `.env` files continue to work. To separate the credentials:
+
+1. Generate a URL-safe password (avoid `@`, `:`, `/`, `?`, `#`, `%`): `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`.
+2. Update the role password in PostgreSQL as the superuser:
+   ```sql
+   ALTER ROLE inventorymgr_app PASSWORD '<NEW_APP_DB_PASSWORD>';
+   ```
+3. Set `APP_DB_PASSWORD=<NEW_APP_DB_PASSWORD>` in `.env` and recreate/restart the backend (`podman compose up -d backend`).
+
 The production backend is Rust-only.
 The Rust regression harness lives in `tools/parity/`; `just setup` builds it.
 
@@ -270,6 +281,6 @@ Container base images, including the PostgreSQL base and gosu builder in `postgr
 
 Next.js 16.4.3 is a security exception: the preceding minor is affected by critical advisories fixed in 16.4.1. Rust uses jsonwebtoken 10.3.0 with the `aws_lc_rs` backend, which avoids `rsa` 0.9 (RUSTSEC-2023-0071), and retains rand_core 0.6.4 to match argon2 0.5's password-hash trait family. These compatibility exceptions passed the dependency advisory scan; this does not establish upstream long-term support.
 
-Application image bases use Debian 13 (Trixie), a security exception to the older distribution baseline after the Debian 12 image scan reported numerous vendor-unfixed findings. Runtime package updates are applied during image builds. The frontend runtime excludes npm, Corepack, and Yarn; its healthcheck uses Node's built-in HTTP client rather than adding curl. The PostgreSQL deployment remains on its pinned Alpine image; this changes application/client images, not the database volume's distribution.
+Application image bases use Alpine Linux (`alpine:3.24` for the Rust backend runtime and `node:24.22.3-alpine` for the Next.js frontend). Runtime package updates are applied during image builds. The frontend runtime excludes npm, Corepack, and Yarn; its healthcheck uses Node's built-in HTTP client rather than adding curl. The PostgreSQL deployment also uses its pinned Alpine image.
 
 Reaudit after any non-frozen dependency resolution. Do not downgrade a patched package merely to reach N−1.
