@@ -1,4 +1,4 @@
-// Controller-side: Aspire has no Node, so convert docker-compose.yml to JSON (valid Compose) for jq on the worker.
+// Controller-side: the verification worker has no Node, so convert docker-compose.yml to JSON (valid Compose) for jq on the worker.
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import path from "node:path";

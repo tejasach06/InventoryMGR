@@ -148,12 +148,11 @@ pub fn run(binary: &Path, output: &Path, scratch: &Path, image: Option<&str>) ->
 }
 fn run_isolated(binary: &Path, output: &Path, scratch: &Path, image: Option<&str>) -> Result<()> {
     let container = crate::common::Container::start_with_image(image.unwrap_or(crate::common::POSTGRES_IMAGE))?;
-    let port = container.port;
     container.create_db("parity_rust")?;
     let http_port = crate::common::free_port()?;
     let backups = scratch.join("rust/backups"); let pg_bin = scratch.join("rust/pg-bin"); fs::create_dir_all(&backups)?; fs::create_dir_all(&pg_bin)?; crate::common::install_bridge(&pg_bin)?;
     let log = fs::File::create(output.join("rust.log"))?;
-    let mut backend = Backend(Command::new(binary.canonicalize()?).env("APP_ENV","test").env("DATABASE_URL",format!("postgresql://postgres@127.0.0.1:{port}/parity_rust")).env("JWT_SECRET", crate::common::token(32)).env("BACKUP_DIR",backups.canonicalize()?).env("HOST","127.0.0.1").env("PORT",http_port.to_string()).env("PG_BIN_DIR",pg_bin.canonicalize()?).env("PARITY_PG_CONTAINER",&container.name).env("PARITY_PG_URL","postgresql://postgres@127.0.0.1:5432/parity_rust").stdout(log.try_clone()?).stderr(log).spawn()?);
+    let mut backend = Backend(Command::new(binary.canonicalize()?).env("APP_ENV","test").env("DATABASE_URL",container.url("parity_rust")).env("JWT_SECRET", crate::common::token(32)).env("BACKUP_DIR",backups.canonicalize()?).env("HOST","127.0.0.1").env("PORT",http_port.to_string()).env("PG_BIN_DIR",pg_bin.canonicalize()?).env("PARITY_PG_CONTAINER",&container.name).env("PARITY_PG_URL","postgresql://postgres@127.0.0.1:5432/parity_rust").stdout(log.try_clone()?).stderr(log).spawn()?);
     crate::common::wait_ready(&mut backend.0, http_port)?;
     let mut client = Client::new(http_port)?;
     if let Err(error) = suite(&mut client) {

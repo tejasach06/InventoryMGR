@@ -86,6 +86,7 @@ async fn shutdown_signal() {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    core::tls::install_crypto_provider();
     tracing_subscriber::fmt::init();
     let settings = Settings::from_env();
     let pool = db::create_pool(&settings.database_url).await?;

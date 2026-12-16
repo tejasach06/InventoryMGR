@@ -1,9 +1,13 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
+use sha2::{Digest, Sha256};
 use std::env;
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Settings {
     pub app_env: String,
     pub database_url: String,
     pub jwt_secret: String,
+    /// Base64 of the 32-byte AES-256-GCM key for secrets at rest (ENCRYPTION_KEY).
+    pub encryption_key: String,
     pub session_cookie_name: String,
     pub csrf_cookie_name: String,
     pub secure_cookies: bool,
@@ -13,6 +17,25 @@ pub struct Settings {
     pub host: String,
     pub port: u16,
 }
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Settings")
+            .field("app_env", &self.app_env)
+            .field("database_url", &"[REDACTED]")
+            .field("jwt_secret", &"[REDACTED]")
+            .field("encryption_key", &"[REDACTED]")
+            .field("session_cookie_name", &self.session_cookie_name)
+            .field("csrf_cookie_name", &self.csrf_cookie_name)
+            .field("secure_cookies", &self.secure_cookies)
+            .field("cors_origins", &self.cors_origins)
+            .field("backup_dir", &self.backup_dir)
+            .field("pg_bin_dir", &self.pg_bin_dir)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .finish()
+    }
+}
+
 const PLACEHOLDER_JWT_SECRET: &str = "replace-with-32-byte-random-secret";
 const MIN_JWT_SECRET_BYTES: usize = 32;
 
@@ -30,6 +53,28 @@ fn validate_jwt_secret(app_env: &str, secret: &str) -> Result<(), &'static str> 
     Ok(())
 }
 
+fn validate_encryption_key(key: &str) -> Result<(), &'static str> {
+    match STANDARD.decode(key) {
+        Ok(bytes) if bytes.len() == 32 => Ok(()),
+        _ => Err("ENCRYPTION_KEY must be 32 random bytes encoded as base64 (generate: openssl rand -base64 32)"),
+    }
+}
+
+/// Only development and test may run without a key, deriving one from JWT_SECRET (so rotating
+/// the JWT secret breaks secrets stored that way).
+fn resolve_encryption_key(app_env: &str, key: Option<String>, jwt_secret: &str) -> Result<String, &'static str> {
+    match key.map(|k| k.trim().to_owned()).filter(|k| !k.is_empty()) {
+        Some(key) => validate_encryption_key(&key).map(|()| key),
+        None if matches!(app_env, "development" | "test") => {
+            if app_env == "development" {
+                tracing::warn!("ENCRYPTION_KEY is not set; deriving the secrets key from JWT_SECRET (development only)");
+            }
+            Ok(STANDARD.encode(Sha256::digest(jwt_secret.as_bytes())))
+        }
+        None => Err("ENCRYPTION_KEY must be set (32 random bytes, base64)"),
+    }
+}
+
 impl Settings {
     pub fn from_env() -> Self {
         dotenvy::from_filename("../.env").ok();
@@ -38,11 +83,13 @@ impl Settings {
     }
     fn from_vars(var: impl Fn(&str) -> Option<String>) -> Self {
         let get = |key: &str, default: &str| var(key).unwrap_or_else(|| default.to_owned());
-        let app_env = get("APP_ENV", "development");
+        let app_env = get("APP_ENV", "production");
         let jwt_secret = get("JWT_SECRET", PLACEHOLDER_JWT_SECRET);
         if let Err(reason) = validate_jwt_secret(&app_env, &jwt_secret) {
             panic!("{reason}");
         }
+        let encryption_key = resolve_encryption_key(&app_env, var("ENCRYPTION_KEY"), &jwt_secret)
+            .unwrap_or_else(|reason| panic!("{reason}"));
         // Secure cookies are off by default only where plain-http local use is expected.
         let secure_default = !matches!(app_env.as_str(), "development" | "test");
         let secure_cookies = match var("COOKIE_SECURE").map(|v| v.trim().to_ascii_lowercase()) {
@@ -60,6 +107,7 @@ impl Settings {
             )
             .replace("postgresql+psycopg://", "postgresql://"),
             jwt_secret,
+            encryption_key,
             session_cookie_name: get("SESSION_COOKIE_NAME", "inventorymgr_session"),
             csrf_cookie_name: get("CSRF_COOKIE_NAME", "inventorymgr_csrf"),
             cors_origins: get(
@@ -101,18 +149,62 @@ mod tests {
     fn missing_secret_panics_in_default_env() {
         settings(&[]);
     }
+    const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+    #[test]
+    #[should_panic(expected = "ENCRYPTION_KEY")]
+    fn production_requires_encryption_key() {
+        settings(&[("APP_ENV", "production"), ("JWT_SECRET", STRONG)]);
+    }
+    #[test]
+    #[should_panic(expected = "ENCRYPTION_KEY")]
+    fn production_rejects_short_encryption_key() {
+        settings(&[("APP_ENV", "production"), ("JWT_SECRET", STRONG), ("ENCRYPTION_KEY", "c2hvcnQ=")]);
+    }
+    #[test]
+    fn encryption_key_resolution() {
+        for bad in ["not base64!", "c2hvcnQ=", &KEY[..40]] {
+            assert!(resolve_encryption_key("production", Some(bad.into()), STRONG).is_err(), "{bad:?}");
+        }
+        assert_eq!(resolve_encryption_key("production", Some(KEY.into()), STRONG).as_deref(), Ok(KEY));
+        assert!(resolve_encryption_key("staging", None, STRONG).is_err());
+        assert!(resolve_encryption_key("production", Some("  ".into()), STRONG).is_err());
+        assert!(resolve_encryption_key("development", None, STRONG).is_ok());
+        assert!(resolve_encryption_key("development", Some("bad".into()), STRONG).is_err());
+    }
     #[test]
     fn cookie_secure_defaults_and_override() {
         assert!(!settings(&[("APP_ENV", "test")]).secure_cookies);
         assert!(!settings(&[("APP_ENV", "development"), ("JWT_SECRET", STRONG)]).secure_cookies);
-        assert!(settings(&[("APP_ENV", "production"), ("JWT_SECRET", STRONG)]).secure_cookies);
-        assert!(settings(&[("APP_ENV", "staging"), ("JWT_SECRET", STRONG)]).secure_cookies);
+        assert!(settings(&[("APP_ENV", "production"), ("JWT_SECRET", STRONG), ("ENCRYPTION_KEY", KEY)]).secure_cookies);
+        assert!(settings(&[("APP_ENV", "staging"), ("JWT_SECRET", STRONG), ("ENCRYPTION_KEY", KEY)]).secure_cookies);
         assert!(settings(&[("APP_ENV", "test"), ("COOKIE_SECURE", "true")]).secure_cookies);
-        assert!(!settings(&[("APP_ENV", "production"), ("JWT_SECRET", STRONG), ("COOKIE_SECURE", "false")]).secure_cookies);
+        assert!(!settings(&[("APP_ENV", "production"), ("JWT_SECRET", STRONG), ("ENCRYPTION_KEY", KEY), ("COOKIE_SECURE", "false")]).secure_cookies);
     }
     #[test]
     #[should_panic(expected = "COOKIE_SECURE")]
     fn invalid_cookie_secure_panics() {
         settings(&[("APP_ENV", "test"), ("COOKIE_SECURE", "maybe")]);
+    }
+    #[test]
+    fn debug_redacts_secrets() {
+        const DB_URL: &str = "postgresql://user:super_secret_pw@db.example:5432/inventorymgr";
+        let s = settings(&[
+            ("APP_ENV", "production"),
+            ("JWT_SECRET", STRONG),
+            ("ENCRYPTION_KEY", KEY),
+            ("DATABASE_URL", DB_URL),
+        ]);
+        let formatted = format!("{s:?}");
+        assert!(!formatted.contains(STRONG), "jwt_secret leaked in Debug");
+        assert!(!formatted.contains(KEY), "encryption_key leaked in Debug");
+        assert!(!formatted.contains("super_secret_pw"), "database password leaked in Debug");
+        assert!(!formatted.contains(DB_URL), "database_url leaked in Debug");
+        assert!(formatted.contains("[REDACTED]"), "expected [REDACTED] marker in Debug");
+    }
+    #[test]
+    fn unset_app_env_defaults_to_production() {
+        let s = settings(&[("JWT_SECRET", STRONG), ("ENCRYPTION_KEY", KEY)]);
+        assert_eq!(s.app_env, "production");
+        assert!(s.secure_cookies);
     }
 }

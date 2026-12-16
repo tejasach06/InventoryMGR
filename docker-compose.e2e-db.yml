@@ -8,6 +8,12 @@ services:
       POSTGRES_USER: inventorymgr
       POSTGRES_DB: inventorymgr_test
       POSTGRES_HOST_AUTH_METHOD: trust
+      PG_HBA_FILE: /etc/postgresql/pg_hba.test.conf
+    volumes:
+      - ./postgres/pg_hba.test.conf:/etc/postgresql/pg_hba.test.conf:ro,z
+    secrets:
+      - db_server_crt
+      - db_server_key
     ports:
       - "127.0.0.1:54329:5432"
     healthcheck:
@@ -15,3 +21,8 @@ services:
       interval: 3s
       timeout: 5s
       retries: 20
+secrets:
+  db_server_crt:
+    file: ./certs/server.crt
+  db_server_key:
+    file: ./certs/server.key

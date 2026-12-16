@@ -1853,9 +1853,39 @@
       "table_name": "alembic_version"
     },
     {
+      "conname": "alembic_version_version_num_not_null",
+      "definition": "NOT NULL version_num",
+      "table_name": "alembic_version"
+    },
+    {
+      "conname": "app_settings_key_not_null",
+      "definition": "NOT NULL key",
+      "table_name": "app_settings"
+    },
+    {
       "conname": "app_settings_pkey",
       "definition": "PRIMARY KEY (key)",
       "table_name": "app_settings"
+    },
+    {
+      "conname": "app_settings_value_not_null",
+      "definition": "NOT NULL value",
+      "table_name": "app_settings"
+    },
+    {
+      "conname": "audit_log_changed_at_not_null",
+      "definition": "NOT NULL changed_at",
+      "table_name": "audit_log"
+    },
+    {
+      "conname": "audit_log_field_name_not_null",
+      "definition": "NOT NULL field_name",
+      "table_name": "audit_log"
+    },
+    {
+      "conname": "audit_log_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "audit_log"
     },
     {
       "conname": "audit_log_pkey",
@@ -1868,8 +1898,38 @@
       "table_name": "audit_log"
     },
     {
+      "conname": "audit_log_user_id_not_null",
+      "definition": "NOT NULL user_id",
+      "table_name": "audit_log"
+    },
+    {
+      "conname": "audit_log_vm_id_not_null",
+      "definition": "NOT NULL vm_id",
+      "table_name": "audit_log"
+    },
+    {
+      "conname": "backup_jobs_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "backup_jobs"
+    },
+    {
+      "conname": "backup_jobs_kind_not_null",
+      "definition": "NOT NULL kind",
+      "table_name": "backup_jobs"
+    },
+    {
       "conname": "backup_jobs_pkey",
       "definition": "PRIMARY KEY (id)",
+      "table_name": "backup_jobs"
+    },
+    {
+      "conname": "backup_jobs_started_at_not_null",
+      "definition": "NOT NULL started_at",
+      "table_name": "backup_jobs"
+    },
+    {
+      "conname": "backup_jobs_status_not_null",
+      "definition": "NOT NULL status",
       "table_name": "backup_jobs"
     },
     {
@@ -1878,8 +1938,43 @@
       "table_name": "backup_jobs"
     },
     {
+      "conname": "csv_import_batches_created_at_not_null",
+      "definition": "NOT NULL created_at",
+      "table_name": "csv_import_batches"
+    },
+    {
       "conname": "csv_import_batches_created_by_id_fkey",
       "definition": "FOREIGN KEY (created_by_id) REFERENCES users(id)",
+      "table_name": "csv_import_batches"
+    },
+    {
+      "conname": "csv_import_batches_created_by_id_not_null",
+      "definition": "NOT NULL created_by_id",
+      "table_name": "csv_import_batches"
+    },
+    {
+      "conname": "csv_import_batches_field_changes_not_null",
+      "definition": "NOT NULL field_changes",
+      "table_name": "csv_import_batches"
+    },
+    {
+      "conname": "csv_import_batches_filename_not_null",
+      "definition": "NOT NULL filename",
+      "table_name": "csv_import_batches"
+    },
+    {
+      "conname": "csv_import_batches_full_inventory_not_null",
+      "definition": "NOT NULL full_inventory",
+      "table_name": "csv_import_batches"
+    },
+    {
+      "conname": "csv_import_batches_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "csv_import_batches"
+    },
+    {
+      "conname": "csv_import_batches_ignored_columns_not_null",
+      "definition": "NOT NULL ignored_columns",
       "table_name": "csv_import_batches"
     },
     {
@@ -1888,8 +1983,48 @@
       "table_name": "csv_import_batches"
     },
     {
+      "conname": "csv_import_batches_status_not_null",
+      "definition": "NOT NULL status",
+      "table_name": "csv_import_batches"
+    },
+    {
+      "conname": "csv_import_batches_summary_not_null",
+      "definition": "NOT NULL summary",
+      "table_name": "csv_import_batches"
+    },
+    {
+      "conname": "csv_import_rows_action_not_null",
+      "definition": "NOT NULL action",
+      "table_name": "csv_import_rows"
+    },
+    {
       "conname": "csv_import_rows_batch_id_fkey",
       "definition": "FOREIGN KEY (batch_id) REFERENCES csv_import_batches(id)",
+      "table_name": "csv_import_rows"
+    },
+    {
+      "conname": "csv_import_rows_batch_id_not_null",
+      "definition": "NOT NULL batch_id",
+      "table_name": "csv_import_rows"
+    },
+    {
+      "conname": "csv_import_rows_changes_not_null",
+      "definition": "NOT NULL changes",
+      "table_name": "csv_import_rows"
+    },
+    {
+      "conname": "csv_import_rows_created_at_not_null",
+      "definition": "NOT NULL created_at",
+      "table_name": "csv_import_rows"
+    },
+    {
+      "conname": "csv_import_rows_errors_not_null",
+      "definition": "NOT NULL errors",
+      "table_name": "csv_import_rows"
+    },
+    {
+      "conname": "csv_import_rows_id_not_null",
+      "definition": "NOT NULL id",
       "table_name": "csv_import_rows"
     },
     {
@@ -1898,8 +2033,23 @@
       "table_name": "csv_import_rows"
     },
     {
+      "conname": "csv_import_rows_raw_not_null",
+      "definition": "NOT NULL raw",
+      "table_name": "csv_import_rows"
+    },
+    {
+      "conname": "csv_import_rows_row_number_not_null",
+      "definition": "NOT NULL row_number",
+      "table_name": "csv_import_rows"
+    },
+    {
       "conname": "csv_import_rows_target_vm_id_fkey",
       "definition": "FOREIGN KEY (target_vm_id) REFERENCES vms(id) ON DELETE SET NULL",
+      "table_name": "csv_import_rows"
+    },
+    {
+      "conname": "csv_import_rows_warnings_not_null",
+      "definition": "NOT NULL warnings",
       "table_name": "csv_import_rows"
     },
     {
@@ -1908,8 +2058,28 @@
       "table_name": "csv_import_rows"
     },
     {
+      "conname": "decommission_acks_acked_date_not_null",
+      "definition": "NOT NULL acked_date",
+      "table_name": "decommission_acks"
+    },
+    {
+      "conname": "decommission_acks_created_at_not_null",
+      "definition": "NOT NULL created_at",
+      "table_name": "decommission_acks"
+    },
+    {
+      "conname": "decommission_acks_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "decommission_acks"
+    },
+    {
       "conname": "decommission_acks_pkey",
       "definition": "PRIMARY KEY (id)",
+      "table_name": "decommission_acks"
+    },
+    {
+      "conname": "decommission_acks_updated_at_not_null",
+      "definition": "NOT NULL updated_at",
       "table_name": "decommission_acks"
     },
     {
@@ -1918,8 +2088,18 @@
       "table_name": "decommission_acks"
     },
     {
+      "conname": "decommission_acks_user_id_not_null",
+      "definition": "NOT NULL user_id",
+      "table_name": "decommission_acks"
+    },
+    {
       "conname": "decommission_acks_vm_id_fkey",
       "definition": "FOREIGN KEY (vm_id) REFERENCES vms(id) ON DELETE CASCADE",
+      "table_name": "decommission_acks"
+    },
+    {
+      "conname": "decommission_acks_vm_id_not_null",
+      "definition": "NOT NULL vm_id",
       "table_name": "decommission_acks"
     },
     {
@@ -1928,8 +2108,23 @@
       "table_name": "decommission_acks"
     },
     {
+      "conname": "dropdown_options_category_not_null",
+      "definition": "NOT NULL category",
+      "table_name": "dropdown_options"
+    },
+    {
+      "conname": "dropdown_options_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "dropdown_options"
+    },
+    {
       "conname": "dropdown_options_pkey",
       "definition": "PRIMARY KEY (id)",
+      "table_name": "dropdown_options"
+    },
+    {
+      "conname": "dropdown_options_value_not_null",
+      "definition": "NOT NULL value",
       "table_name": "dropdown_options"
     },
     {
@@ -1943,8 +2138,68 @@
       "table_name": "ldap_config"
     },
     {
+      "conname": "ldap_config_created_at_not_null",
+      "definition": "NOT NULL created_at",
+      "table_name": "ldap_config"
+    },
+    {
+      "conname": "ldap_config_default_role_not_null",
+      "definition": "NOT NULL default_role",
+      "table_name": "ldap_config"
+    },
+    {
+      "conname": "ldap_config_email_attribute_not_null",
+      "definition": "NOT NULL email_attribute",
+      "table_name": "ldap_config"
+    },
+    {
+      "conname": "ldap_config_enabled_not_null",
+      "definition": "NOT NULL enabled",
+      "table_name": "ldap_config"
+    },
+    {
+      "conname": "ldap_config_group_attribute_not_null",
+      "definition": "NOT NULL group_attribute",
+      "table_name": "ldap_config"
+    },
+    {
+      "conname": "ldap_config_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "ldap_config"
+    },
+    {
       "conname": "ldap_config_pkey",
       "definition": "PRIMARY KEY (id)",
+      "table_name": "ldap_config"
+    },
+    {
+      "conname": "ldap_config_server_uri_not_null",
+      "definition": "NOT NULL server_uri",
+      "table_name": "ldap_config"
+    },
+    {
+      "conname": "ldap_config_start_tls_not_null",
+      "definition": "NOT NULL start_tls",
+      "table_name": "ldap_config"
+    },
+    {
+      "conname": "ldap_config_updated_at_not_null",
+      "definition": "NOT NULL updated_at",
+      "table_name": "ldap_config"
+    },
+    {
+      "conname": "ldap_config_user_base_dn_not_null",
+      "definition": "NOT NULL user_base_dn",
+      "table_name": "ldap_config"
+    },
+    {
+      "conname": "ldap_config_user_filter_not_null",
+      "definition": "NOT NULL user_filter",
+      "table_name": "ldap_config"
+    },
+    {
+      "conname": "ldap_config_verify_tls_not_null",
+      "definition": "NOT NULL verify_tls",
       "table_name": "ldap_config"
     },
     {
@@ -1953,8 +2208,28 @@
       "table_name": "physical_clusters"
     },
     {
+      "conname": "physical_clusters_created_at_not_null",
+      "definition": "NOT NULL created_at",
+      "table_name": "physical_clusters"
+    },
+    {
       "conname": "physical_clusters_created_by_id_fkey",
       "definition": "FOREIGN KEY (created_by_id) REFERENCES users(id)",
+      "table_name": "physical_clusters"
+    },
+    {
+      "conname": "physical_clusters_created_by_id_not_null",
+      "definition": "NOT NULL created_by_id",
+      "table_name": "physical_clusters"
+    },
+    {
+      "conname": "physical_clusters_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "physical_clusters"
+    },
+    {
+      "conname": "physical_clusters_name_not_null",
+      "definition": "NOT NULL name",
       "table_name": "physical_clusters"
     },
     {
@@ -1963,8 +2238,18 @@
       "table_name": "physical_clusters"
     },
     {
+      "conname": "physical_clusters_updated_at_not_null",
+      "definition": "NOT NULL updated_at",
+      "table_name": "physical_clusters"
+    },
+    {
       "conname": "physical_clusters_updated_by_id_fkey",
       "definition": "FOREIGN KEY (updated_by_id) REFERENCES users(id)",
+      "table_name": "physical_clusters"
+    },
+    {
+      "conname": "physical_clusters_updated_by_id_not_null",
+      "definition": "NOT NULL updated_by_id",
       "table_name": "physical_clusters"
     },
     {
@@ -1998,8 +2283,48 @@
       "table_name": "physical_nodes"
     },
     {
+      "conname": "physical_nodes_cluster_id_not_null",
+      "definition": "NOT NULL cluster_id",
+      "table_name": "physical_nodes"
+    },
+    {
+      "conname": "physical_nodes_cpu_cores_not_null",
+      "definition": "NOT NULL cpu_cores",
+      "table_name": "physical_nodes"
+    },
+    {
+      "conname": "physical_nodes_cpu_threads_not_null",
+      "definition": "NOT NULL cpu_threads",
+      "table_name": "physical_nodes"
+    },
+    {
+      "conname": "physical_nodes_created_at_not_null",
+      "definition": "NOT NULL created_at",
+      "table_name": "physical_nodes"
+    },
+    {
       "conname": "physical_nodes_created_by_id_fkey",
       "definition": "FOREIGN KEY (created_by_id) REFERENCES users(id)",
+      "table_name": "physical_nodes"
+    },
+    {
+      "conname": "physical_nodes_created_by_id_not_null",
+      "definition": "NOT NULL created_by_id",
+      "table_name": "physical_nodes"
+    },
+    {
+      "conname": "physical_nodes_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "physical_nodes"
+    },
+    {
+      "conname": "physical_nodes_ip_addresses_not_null",
+      "definition": "NOT NULL ip_addresses",
+      "table_name": "physical_nodes"
+    },
+    {
+      "conname": "physical_nodes_name_not_null",
+      "definition": "NOT NULL name",
       "table_name": "physical_nodes"
     },
     {
@@ -2008,8 +2333,33 @@
       "table_name": "physical_nodes"
     },
     {
+      "conname": "physical_nodes_ram_total_gb_not_null",
+      "definition": "NOT NULL ram_total_gb",
+      "table_name": "physical_nodes"
+    },
+    {
+      "conname": "physical_nodes_sort_order_not_null",
+      "definition": "NOT NULL sort_order",
+      "table_name": "physical_nodes"
+    },
+    {
+      "conname": "physical_nodes_storage_usable_gb_not_null",
+      "definition": "NOT NULL storage_usable_gb",
+      "table_name": "physical_nodes"
+    },
+    {
+      "conname": "physical_nodes_updated_at_not_null",
+      "definition": "NOT NULL updated_at",
+      "table_name": "physical_nodes"
+    },
+    {
       "conname": "physical_nodes_updated_by_id_fkey",
       "definition": "FOREIGN KEY (updated_by_id) REFERENCES users(id)",
+      "table_name": "physical_nodes"
+    },
+    {
+      "conname": "physical_nodes_updated_by_id_not_null",
+      "definition": "NOT NULL updated_by_id",
       "table_name": "physical_nodes"
     },
     {
@@ -2018,8 +2368,28 @@
       "table_name": "storage_arrays"
     },
     {
+      "conname": "storage_arrays_created_at_not_null",
+      "definition": "NOT NULL created_at",
+      "table_name": "storage_arrays"
+    },
+    {
       "conname": "storage_arrays_created_by_id_fkey",
       "definition": "FOREIGN KEY (created_by_id) REFERENCES users(id)",
+      "table_name": "storage_arrays"
+    },
+    {
+      "conname": "storage_arrays_created_by_id_not_null",
+      "definition": "NOT NULL created_by_id",
+      "table_name": "storage_arrays"
+    },
+    {
+      "conname": "storage_arrays_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "storage_arrays"
+    },
+    {
+      "conname": "storage_arrays_name_not_null",
+      "definition": "NOT NULL name",
       "table_name": "storage_arrays"
     },
     {
@@ -2028,13 +2398,58 @@
       "table_name": "storage_arrays"
     },
     {
+      "conname": "storage_arrays_total_capacity_gb_not_null",
+      "definition": "NOT NULL total_capacity_gb",
+      "table_name": "storage_arrays"
+    },
+    {
+      "conname": "storage_arrays_updated_at_not_null",
+      "definition": "NOT NULL updated_at",
+      "table_name": "storage_arrays"
+    },
+    {
       "conname": "storage_arrays_updated_by_id_fkey",
       "definition": "FOREIGN KEY (updated_by_id) REFERENCES users(id)",
       "table_name": "storage_arrays"
     },
     {
+      "conname": "storage_arrays_updated_by_id_not_null",
+      "definition": "NOT NULL updated_by_id",
+      "table_name": "storage_arrays"
+    },
+    {
+      "conname": "storage_arrays_used_capacity_gb_not_null",
+      "definition": "NOT NULL used_capacity_gb",
+      "table_name": "storage_arrays"
+    },
+    {
+      "conname": "storage_arrays_vendor_not_null",
+      "definition": "NOT NULL vendor",
+      "table_name": "storage_arrays"
+    },
+    {
+      "conname": "storage_luns_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "storage_luns"
+    },
+    {
+      "conname": "storage_luns_name_not_null",
+      "definition": "NOT NULL name",
+      "table_name": "storage_luns"
+    },
+    {
       "conname": "storage_luns_pkey",
       "definition": "PRIMARY KEY (id)",
+      "table_name": "storage_luns"
+    },
+    {
+      "conname": "storage_luns_size_gb_not_null",
+      "definition": "NOT NULL size_gb",
+      "table_name": "storage_luns"
+    },
+    {
+      "conname": "storage_luns_sort_order_not_null",
+      "definition": "NOT NULL sort_order",
       "table_name": "storage_luns"
     },
     {
@@ -2043,8 +2458,28 @@
       "table_name": "storage_luns"
     },
     {
+      "conname": "storage_luns_volume_id_not_null",
+      "definition": "NOT NULL volume_id",
+      "table_name": "storage_luns"
+    },
+    {
+      "conname": "storage_nfs_shares_export_path_not_null",
+      "definition": "NOT NULL export_path",
+      "table_name": "storage_nfs_shares"
+    },
+    {
+      "conname": "storage_nfs_shares_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "storage_nfs_shares"
+    },
+    {
       "conname": "storage_nfs_shares_pkey",
       "definition": "PRIMARY KEY (id)",
+      "table_name": "storage_nfs_shares"
+    },
+    {
+      "conname": "storage_nfs_shares_sort_order_not_null",
+      "definition": "NOT NULL sort_order",
       "table_name": "storage_nfs_shares"
     },
     {
@@ -2053,8 +2488,33 @@
       "table_name": "storage_nfs_shares"
     },
     {
+      "conname": "storage_nfs_shares_volume_id_not_null",
+      "definition": "NOT NULL volume_id",
+      "table_name": "storage_nfs_shares"
+    },
+    {
       "conname": "storage_volumes_array_id_fkey",
       "definition": "FOREIGN KEY (array_id) REFERENCES storage_arrays(id) ON DELETE CASCADE",
+      "table_name": "storage_volumes"
+    },
+    {
+      "conname": "storage_volumes_array_id_not_null",
+      "definition": "NOT NULL array_id",
+      "table_name": "storage_volumes"
+    },
+    {
+      "conname": "storage_volumes_capacity_gb_not_null",
+      "definition": "NOT NULL capacity_gb",
+      "table_name": "storage_volumes"
+    },
+    {
+      "conname": "storage_volumes_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "storage_volumes"
+    },
+    {
+      "conname": "storage_volumes_name_not_null",
+      "definition": "NOT NULL name",
       "table_name": "storage_volumes"
     },
     {
@@ -2063,8 +2523,48 @@
       "table_name": "storage_volumes"
     },
     {
+      "conname": "storage_volumes_sort_order_not_null",
+      "definition": "NOT NULL sort_order",
+      "table_name": "storage_volumes"
+    },
+    {
+      "conname": "storage_volumes_used_gb_not_null",
+      "definition": "NOT NULL used_gb",
+      "table_name": "storage_volumes"
+    },
+    {
+      "conname": "users_auth_source_not_null",
+      "definition": "NOT NULL auth_source",
+      "table_name": "users"
+    },
+    {
+      "conname": "users_created_at_not_null",
+      "definition": "NOT NULL created_at",
+      "table_name": "users"
+    },
+    {
       "conname": "users_email_key",
       "definition": "UNIQUE (email)",
+      "table_name": "users"
+    },
+    {
+      "conname": "users_email_not_null",
+      "definition": "NOT NULL email",
+      "table_name": "users"
+    },
+    {
+      "conname": "users_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "users"
+    },
+    {
+      "conname": "users_is_active_not_null",
+      "definition": "NOT NULL is_active",
+      "table_name": "users"
+    },
+    {
+      "conname": "users_password_hash_not_null",
+      "definition": "NOT NULL password_hash",
       "table_name": "users"
     },
     {
@@ -2073,8 +2573,33 @@
       "table_name": "users"
     },
     {
+      "conname": "users_preferences_not_null",
+      "definition": "NOT NULL preferences",
+      "table_name": "users"
+    },
+    {
+      "conname": "users_role_not_null",
+      "definition": "NOT NULL role",
+      "table_name": "users"
+    },
+    {
+      "conname": "users_updated_at_not_null",
+      "definition": "NOT NULL updated_at",
+      "table_name": "users"
+    },
+    {
       "conname": "uq_vm_applications_vm_app",
       "definition": "UNIQUE (vm_id, app_name)",
+      "table_name": "vm_applications"
+    },
+    {
+      "conname": "vm_applications_app_name_not_null",
+      "definition": "NOT NULL app_name",
+      "table_name": "vm_applications"
+    },
+    {
+      "conname": "vm_applications_id_not_null",
+      "definition": "NOT NULL id",
       "table_name": "vm_applications"
     },
     {
@@ -2088,9 +2613,44 @@
       "table_name": "vm_applications"
     },
     {
+      "conname": "vm_applications_vm_id_not_null",
+      "definition": "NOT NULL vm_id",
+      "table_name": "vm_applications"
+    },
+    {
+      "conname": "vm_deletion_receipts_actor_id_not_null",
+      "definition": "NOT NULL actor_id",
+      "table_name": "vm_deletion_receipts"
+    },
+    {
+      "conname": "vm_deletion_receipts_deleted_at_not_null",
+      "definition": "NOT NULL deleted_at",
+      "table_name": "vm_deletion_receipts"
+    },
+    {
+      "conname": "vm_deletion_receipts_operation_id_not_null",
+      "definition": "NOT NULL operation_id",
+      "table_name": "vm_deletion_receipts"
+    },
+    {
       "conname": "vm_deletion_receipts_pkey",
       "definition": "PRIMARY KEY (operation_id)",
       "table_name": "vm_deletion_receipts"
+    },
+    {
+      "conname": "vm_deletion_receipts_vm_ids_not_null",
+      "definition": "NOT NULL vm_ids",
+      "table_name": "vm_deletion_receipts"
+    },
+    {
+      "conname": "vm_disks_disk_name_not_null",
+      "definition": "NOT NULL disk_name",
+      "table_name": "vm_disks"
+    },
+    {
+      "conname": "vm_disks_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "vm_disks"
     },
     {
       "conname": "vm_disks_pkey",
@@ -2098,8 +2658,23 @@
       "table_name": "vm_disks"
     },
     {
+      "conname": "vm_disks_size_gb_not_null",
+      "definition": "NOT NULL size_gb",
+      "table_name": "vm_disks"
+    },
+    {
+      "conname": "vm_disks_sort_order_not_null",
+      "definition": "NOT NULL sort_order",
+      "table_name": "vm_disks"
+    },
+    {
       "conname": "vm_disks_vm_id_fkey",
       "definition": "FOREIGN KEY (vm_id) REFERENCES vms(id) ON DELETE CASCADE",
+      "table_name": "vm_disks"
+    },
+    {
+      "conname": "vm_disks_vm_id_not_null",
+      "definition": "NOT NULL vm_id",
       "table_name": "vm_disks"
     },
     {
@@ -2133,8 +2708,38 @@
       "table_name": "vm_ip_mappings"
     },
     {
+      "conname": "vm_ip_mappings_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "vm_ip_mappings"
+    },
+    {
       "conname": "vm_ip_mappings_pkey",
       "definition": "PRIMARY KEY (id)",
+      "table_name": "vm_ip_mappings"
+    },
+    {
+      "conname": "vm_ip_mappings_private_ip_id_not_null",
+      "definition": "NOT NULL private_ip_id",
+      "table_name": "vm_ip_mappings"
+    },
+    {
+      "conname": "vm_ip_mappings_private_role_not_null",
+      "definition": "NOT NULL private_role",
+      "table_name": "vm_ip_mappings"
+    },
+    {
+      "conname": "vm_ip_mappings_public_ip_id_not_null",
+      "definition": "NOT NULL public_ip_id",
+      "table_name": "vm_ip_mappings"
+    },
+    {
+      "conname": "vm_ip_mappings_public_role_not_null",
+      "definition": "NOT NULL public_role",
+      "table_name": "vm_ip_mappings"
+    },
+    {
+      "conname": "vm_ip_mappings_vm_id_not_null",
+      "definition": "NOT NULL vm_id",
       "table_name": "vm_ip_mappings"
     },
     {
@@ -2143,13 +2748,38 @@
       "table_name": "vm_networks"
     },
     {
+      "conname": "vm_networks_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "vm_networks"
+    },
+    {
+      "conname": "vm_networks_ip_address_not_null",
+      "definition": "NOT NULL ip_address",
+      "table_name": "vm_networks"
+    },
+    {
       "conname": "vm_networks_pkey",
       "definition": "PRIMARY KEY (id)",
       "table_name": "vm_networks"
     },
     {
+      "conname": "vm_networks_role_not_null",
+      "definition": "NOT NULL role",
+      "table_name": "vm_networks"
+    },
+    {
+      "conname": "vm_networks_sort_order_not_null",
+      "definition": "NOT NULL sort_order",
+      "table_name": "vm_networks"
+    },
+    {
       "conname": "vm_networks_vm_id_fkey",
       "definition": "FOREIGN KEY (vm_id) REFERENCES vms(id) ON DELETE CASCADE",
+      "table_name": "vm_networks"
+    },
+    {
+      "conname": "vm_networks_vm_id_not_null",
+      "definition": "NOT NULL vm_id",
       "table_name": "vm_networks"
     },
     {
@@ -2173,8 +2803,73 @@
       "table_name": "vms"
     },
     {
+      "conname": "vms_backup_enabled_not_null",
+      "definition": "NOT NULL backup_enabled",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_cluster_not_null",
+      "definition": "NOT NULL cluster",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_cpu_cores_not_null",
+      "definition": "NOT NULL cpu_cores",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_created_at_not_null",
+      "definition": "NOT NULL created_at",
+      "table_name": "vms"
+    },
+    {
       "conname": "vms_created_by_id_fkey",
       "definition": "FOREIGN KEY (created_by_id) REFERENCES users(id)",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_created_by_id_not_null",
+      "definition": "NOT NULL created_by_id",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_criticality_not_null",
+      "definition": "NOT NULL criticality",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_environment_not_null",
+      "definition": "NOT NULL environment",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_ha_enabled_not_null",
+      "definition": "NOT NULL ha_enabled",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_health_score_not_null",
+      "definition": "NOT NULL health_score",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_id_not_null",
+      "definition": "NOT NULL id",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_memory_mb_not_null",
+      "definition": "NOT NULL memory_mb",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_monitoring_enabled_not_null",
+      "definition": "NOT NULL monitoring_enabled",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_name_not_null",
+      "definition": "NOT NULL name",
       "table_name": "vms"
     },
     {
@@ -2183,8 +2878,48 @@
       "table_name": "vms"
     },
     {
+      "conname": "vms_platform_not_null",
+      "definition": "NOT NULL platform",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_pmp_enabled_not_null",
+      "definition": "NOT NULL pmp_enabled",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_status_not_null",
+      "definition": "NOT NULL status",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_tags_not_null",
+      "definition": "NOT NULL tags",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_updated_at_not_null",
+      "definition": "NOT NULL updated_at",
+      "table_name": "vms"
+    },
+    {
       "conname": "vms_updated_by_id_fkey",
       "definition": "FOREIGN KEY (updated_by_id) REFERENCES users(id)",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_updated_by_id_not_null",
+      "definition": "NOT NULL updated_by_id",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_virtual_hosts_not_null",
+      "definition": "NOT NULL virtual_hosts",
+      "table_name": "vms"
+    },
+    {
+      "conname": "vms_vm_type_not_null",
+      "definition": "NOT NULL vm_type",
       "table_name": "vms"
     }
   ],

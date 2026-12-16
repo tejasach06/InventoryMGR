@@ -38,7 +38,7 @@ The fastest way to try it is the containerised stack. You need Podman with
 Compose and [`just`](https://github.com/casey/just).
 
 ```
-just up      # generates .env (with a JWT_SECRET) if needed, then podman compose up -d --build
+just up      # generates .env (with a JWT_SECRET and ENCRYPTION_KEY) if needed, then podman compose up -d --build
 ```
 
 Then open:
@@ -50,15 +50,15 @@ Then open:
 
 ```
 just setup      # frozen frontend, parity harness, and Rust dependencies
-just env        # generate .env
-just up-local   # local backend and frontend (needs PostgreSQL 17 clients)
+just env        # generate .env and certs/ (private CA + database certificate)
+just up-local   # local backend and frontend (needs PostgreSQL 18 clients)
 just api-dev    # API on :8000
 just web-dev    # web app on :3000
 ```
 
 Toolchain: Rust 1.98.1, Node.js 24.22.3 LTS, pnpm 12.14.0, OpenSSL, Podman with
 Compose, and `just`. A system C linker (`cc`) is required for native Rust builds.
-`just up-local` also needs PostgreSQL 17 `pg_dump` and `pg_restore`; `just up`
+`just up-local` also needs PostgreSQL 18 `pg_dump` and `pg_restore`; `just up`
 builds containers that already include them. On Linux, install Playwright's
 Chromium system libraries before browser tests
 (`pnpm exec playwright install-deps chromium`). `just audit` needs
@@ -75,9 +75,7 @@ No Python and no shell environment manager are required.
 | End-to-end tests | `just e2e` |
 | Full gate before calling anything done | `just verify` |
 | Security audit | `just audit` |
-| Deployment check, Compose | `just test-deploy-compose` |
-| Deployment check, Quadlet | `just test-deploy-quadlet` |
-| Deployment check, both | `just test-deploy` |
+| Deployment check (Compose, local Podman) | `just test-deploy` |
 
 `just verify` runs all Cargo tests (including the Podman-backed LDAP and
 authentication regressions), the frontend checks, the HTTP parity suite, three
@@ -96,18 +94,17 @@ runner, is rejected.
 service-local, `target` and `node_modules` are excluded, and healthchecks use
 `127.0.0.1`. Quadlet unit files are in `quadlet/`.
 
-`just test-deploy` builds the images on a Linux build host, transfers the exact
-images to the Aspire test host, and verifies both Compose and Quadlet there. It
-refuses to run if InventoryMGR resources already exist, rather than stopping or
-replacing them. For SSH and host prerequisites, private evidence, and cleanup
-behaviour, see the
+`just test-deploy` builds the database and backend images and verifies the
+Compose stack on this machine's Podman. It uses unique names and allocated
+ports and removes only the resources it created. For prerequisites, private
+evidence, and cleanup behaviour, see the
 [deployment verification runbook](docs/RUNBOOK.md#deployment-verification).
 
 ## How it is built
 
 | Layer | Tech |
 |---|---|
-| Backend | Rust, Axum 0.8, SQLx 0.9, PostgreSQL 17 |
+| Backend | Rust, Axum 0.8, SQLx 0.9, PostgreSQL 18 |
 | Frontend | Next.js 16, React 19, TanStack Query, Tailwind 4 |
 | Regression harness | Rust (`tools/parity/`), with frozen HTTP and migration baselines |
 | Deploy | Podman rootless Compose, or Quadlet units |
