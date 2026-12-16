@@ -34,7 +34,7 @@ All via `just` (see `justfile`):
 ## Gotchas
 
 - `frontend/src/test/` and `frontend/e2e/` are gitignored but contain tracked files. Add with `git add -f <specific file>`, never `-f <directory>`.
-- `docs/*` is gitignored except `RUNBOOK.md`, `API.md`, `ALERTS.md`, `PODMAN_QUADLET.md`. Update `.gitignore` before adding another doc there.
+- `docs/*` is gitignored except `RUNBOOK.md`, `API.md`, `ALERTS.md`, `PODMAN_QUADLET.md`, plus `agents/` and `adr/`. Update `.gitignore` before adding another doc there.
 - CSV import is the only VM importer. Disks format: `name:size[:storage_name[:storage_type]]`. Proxmox identity match needs both `external_id`/`vmid` AND `name`.
 - Alerts are synchronous SQL predicates. The `INVENTORY` predicate in `inventory_alerts.rs` excludes `template`/`backup` tags case-insensitively.
 - `/api/settings/ldap` and `/api/settings/app` require `AdminUser`. Test both admin and viewer (403) when touching them.

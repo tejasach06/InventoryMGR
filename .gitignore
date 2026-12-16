@@ -39,6 +39,8 @@ docs/*
 !docs/API.md
 !docs/ALERTS.md
 !docs/PODMAN_QUADLET.md
+!docs/adr/
+!docs/adr/**
 !docs/agents/
 !docs/agents/**
 

@@ -257,7 +257,7 @@ fn blocked_ip(ip: std::net::IpAddr) -> bool {
 /// link-local services (cloud metadata). RFC1918 ranges stay allowed: real directories live there.
 /// shortcut: the name is resolved again at connect time, so DNS rebinding can still slip through; pin the resolved address if that matters.
 async fn check_target(uri: &str) -> Result<(), String> {
-    let url = reqwest::Url::parse(uri).map_err(|_| "Invalid LDAP server URI".to_owned())?;
+    let url = url::Url::parse(uri).map_err(|_| "Invalid LDAP server URI".to_owned())?;
     let host = url.host_str().map(|h| h.trim_matches(['[', ']'])).filter(|h| !h.is_empty())
         .ok_or("LDAP server URI has no host")?;
     let port = url.port().unwrap_or(if url.scheme() == "ldaps" { 636 } else { 389 });
