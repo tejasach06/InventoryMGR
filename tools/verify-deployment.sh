@@ -62,7 +62,7 @@ fixed_preflight() {
         ! podman network exists "$name" || fail "Network $name already exists"
     done
     ! podman volume exists inventorymgr-pgdata || fail 'Volume inventorymgr-pgdata already exists'
-    for name in inventorymgr-jwt-secret inventorymgr-encryption-key inventorymgr-postgres-password inventorymgr-database-url inventorymgr-db-ca inventorymgr-db-server-crt inventorymgr-db-server-key; do
+    for name in inventorymgr-jwt-secret inventorymgr-encryption-key inventorymgr-postgres-password inventorymgr-app-db-password inventorymgr-database-url inventorymgr-db-ca inventorymgr-db-server-crt inventorymgr-db-server-key; do
         ! podman secret exists "$name" || fail "Secret already exists: $name"
     done
     for name in localhost/inventorymgr-postgres:latest localhost/inventorymgr-backend:latest localhost/inventorymgr-frontend:latest; do
@@ -398,9 +398,12 @@ assert_db_tls() {
 }
 
 assert_runtime() {
-    local version actual name end
+    local version actual name end pg_hash app_hash
     actual=$(bounded 10s podman exec "$DB" psql -U inventorymgr -d inventorymgr -Atqc 'SELECT version_num FROM alembic_version')
     [[ $actual == "$MIGRATION_HEAD" ]] || fail "Unexpected migration ledger: $actual"
+    pg_hash=$(bounded 10s podman exec "$DB" sh -c 'printf "%s" "$POSTGRES_PASSWORD" | sha256sum | cut -d" " -f1')
+    app_hash=$(bounded 10s podman exec "$API" sh -c 'pw=${DATABASE_URL#*://inventorymgr_app:}; pw=${pw%%@*}; printf "%s" "$pw" | sha256sum | cut -d" " -f1')
+    [[ -n $pg_hash && -n $app_hash && $pg_hash != "$app_hash" ]] || fail 'App DB password must differ from superuser password'
     for name in pg_dump pg_restore; do
         version=$(bounded 10s podman exec "$API" "$name" --version)
         [[ $version == *'(PostgreSQL) 18.'* ]] || fail "Wrong PostgreSQL client version: $version"
@@ -422,17 +425,17 @@ run_compose() {
     phase compose 'Starting transferred images with a private Compose project'
     CURRENT=compose
     mkdir "$WORK/backups"
-    local password jwt enc
+    local password app_password jwt enc
     ports=()
     while (( ${#ports[@]} < 3 )); do
         local candidate=$((20000 + RANDOM % 40000))
         [[ " ${ports[*]} " == *" $candidate "* ]] || listening "$candidate" || ports+=("$candidate")
     done
-    password=$(openssl rand -hex 32); jwt=$(openssl rand -hex 32); enc=$(openssl rand -base64 32)
-    printf '%s\n%s\n%s\n' "$password" "$jwt" "$enc" > "$WORK/credentials"
+    password=$(openssl rand -hex 32); app_password=$(openssl rand -hex 32); jwt=$(openssl rand -hex 32); enc=$(openssl rand -base64 32)
+    printf '%s\n%s\n%s\n%s\n' "$password" "$app_password" "$jwt" "$enc" > "$WORK/credentials"
     printf '%s\n' "${ports[@]}" > "$WORK/ports"
     # compose.yml holds JSON (valid YAML) so jq can rewrite it without a YAML library on the worker.
-    jq --arg run "$RUN" --arg password "$password" --arg jwt "$jwt" --arg enc "$enc" --arg work "$(native_path "$WORK")" \
+    jq --arg run "$RUN" --arg password "$password" --arg app_password "$app_password" --arg jwt "$jwt" --arg enc "$enc" --arg work "$(native_path "$WORK")" \
         --arg db_tag "$DB_TAG" --arg backend_tag "$BACKEND_TAG" --arg frontend_tag "$COMPOSE_TAG" \
         --argjson ports "$(printf '%s\n' "${ports[@]}" | jq -sc .)" '
         $run as $r
@@ -447,10 +450,10 @@ run_compose() {
         | .services.db.image = $db_tag
         | .services.backend.image = $backend_tag
         | .services.frontend.image = $frontend_tag
-        | .services.db.environment = {POSTGRES_USER: "inventorymgr", POSTGRES_DB: "inventorymgr", POSTGRES_PASSWORD: $password}
+        | .services.db.environment = {POSTGRES_USER: "inventorymgr", POSTGRES_DB: "inventorymgr", POSTGRES_PASSWORD: $password, APP_DB_USER: "inventorymgr_app", APP_DB_PASSWORD: $app_password}
         | .services.db.healthcheck.test = ["CMD-SHELL", "pg_isready -U inventorymgr"]
         | .services.backend.userns_mode = "keep-id:uid=1000,gid=1000"
-        | .services.backend.environment = {APP_ENV: "development", DATABASE_URL: "postgresql://inventorymgr_app:\($password)@db:5432/inventorymgr?sslmode=verify-full&sslrootcert=/run/secrets/db_ca", JWT_SECRET: $jwt, ENCRYPTION_KEY: $enc, BACKUP_DIR: "/var/lib/inventorymgr/backups", SESSION_COOKIE_NAME: "imgr_\($r)", CSRF_COOKIE_NAME: "csrf_\($r)"}
+        | .services.backend.environment = {APP_ENV: "development", DATABASE_URL: "postgresql://inventorymgr_app:\($app_password)@db:5432/inventorymgr?sslmode=verify-full&sslrootcert=/run/secrets/db_ca", JWT_SECRET: $jwt, ENCRYPTION_KEY: $enc, BACKUP_DIR: "/var/lib/inventorymgr/backups", SESSION_COOKIE_NAME: "imgr_\($r)", CSRF_COOKIE_NAME: "csrf_\($r)"}
         | .services.backend.volumes = ["\($work)/backups:/var/lib/inventorymgr/backups:z"]
         | .services.frontend.environment = {INVENTORYMGR_API_URL: "http://backend:8000", CSRF_COOKIE_NAME: "csrf_\($r)"}
         | .secrets.db_ca.file = "\($work)/certs/ca.crt"
@@ -507,13 +510,14 @@ run_quadlet() {
     phase quadlet-preflight 'Checking fixed Quadlet resources again'
     fixed_preflight
     CURRENT=quadlet; DB=inventorymgr-db; API=inventorymgr-backend; WEB=inventorymgr-frontend; API_PORT=8000; WEB_PORT=3000
-    local password jwt enc name path sum id generator
-    password=$(openssl rand -hex 32); jwt=$(openssl rand -hex 32); enc=$(openssl rand -base64 32)
-    SECRETS=("$password" "$jwt" "$enc")
+    local password app_password jwt enc name path sum id generator
+    password=$(openssl rand -hex 32); app_password=$(openssl rand -hex 32); jwt=$(openssl rand -hex 32); enc=$(openssl rand -base64 32)
+    SECRETS=("$password" "$app_password" "$jwt" "$enc")
     create_secret inventorymgr-jwt-secret "$jwt"
     create_secret inventorymgr-encryption-key "$enc"
     create_secret inventorymgr-postgres-password "$password"
-    create_secret inventorymgr-database-url "postgresql://inventorymgr_app:$password@inventorymgr-db:5432/inventorymgr?sslmode=verify-full&sslrootcert=/run/secrets/db_ca"
+    create_secret inventorymgr-app-db-password "$app_password"
+    create_secret inventorymgr-database-url "postgresql://inventorymgr_app:$app_password@inventorymgr-db:5432/inventorymgr?sslmode=verify-full&sslrootcert=/run/secrets/db_ca"
     create_secret inventorymgr-db-ca "$(cat "$CERTS/ca.crt")"
     create_secret inventorymgr-db-server-crt "$(cat "$CERTS/server.crt")"
     create_secret inventorymgr-db-server-key "$(cat "$CERTS/server.key")"
