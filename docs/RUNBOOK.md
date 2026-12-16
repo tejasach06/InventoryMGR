@@ -210,14 +210,44 @@ Then set `POSTGRES_PASSWORD` (bootstrap superuser) and `APP_DB_PASSWORD` (the ap
 
 ### Rotating `APP_DB_PASSWORD` on an existing install
 
-Existing installs created before `just env` generated a separate `APP_DB_PASSWORD` have `inventorymgr_app` using the same password as `inventorymgr`. Compose still falls back to `POSTGRES_PASSWORD` when `APP_DB_PASSWORD` is unset so existing `.env` files continue to work. To separate the credentials:
+Existing installs created before `APP_DB_PASSWORD` was separated have `inventorymgr_app` using the same password as `inventorymgr`. Compose now requires `APP_DB_PASSWORD` in `.env` (no fallback to `POSTGRES_PASSWORD`).
+
+**Compose:**
 
 1. Generate a URL-safe password (avoid `@`, `:`, `/`, `?`, `#`, `%`): `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`.
-2. Update the role password in PostgreSQL as the superuser:
-   ```sql
-   ALTER ROLE inventorymgr_app PASSWORD '<NEW_APP_DB_PASSWORD>';
+2. Update the role password in PostgreSQL over the local socket inside the db container (reading from stdin so the password does not appear on a command line):
+   ```sh
+   {
+     printf 'ALTER ROLE inventorymgr_app PASSWORD %s;\n' "'<NEW_APP_DB_PASSWORD>'"
+   } | podman compose exec -T db psql -U inventorymgr -d inventorymgr -v ON_ERROR_STOP=1
    ```
 3. Set `APP_DB_PASSWORD=<NEW_APP_DB_PASSWORD>` in `.env` and recreate/restart the backend (`podman compose up -d backend`).
+
+**Quadlet:**
+
+1. Create `inventorymgr-app-db-password` (remove the old secret first if rotating):
+   ```sh
+   openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' | podman secret create inventorymgr-app-db-password -
+   ```
+2. Run `ALTER ROLE inventorymgr_app` inside `inventorymgr-db` over the local socket, reading the password from the secret via stdin:
+   ```sh
+   {
+     printf "\\set app_password '"
+     podman secret inspect --showsecret --format '{{.SecretData}}' inventorymgr-app-db-password | tr -d '\n' | sed "s/'/''/g"
+     printf "'\n"
+     printf "SELECT format('ALTER ROLE %%I PASSWORD %%L', 'inventorymgr_app', :'app_password')\\gexec\n"
+   } | podman exec -i inventorymgr-db psql -U inventorymgr -d inventorymgr -v ON_ERROR_STOP=1
+   ```
+3. Recreate `inventorymgr-database-url` from `inventorymgr-app-db-password`:
+   ```sh
+   podman secret rm inventorymgr-database-url
+   {
+     printf 'postgresql://inventorymgr_app:'
+     podman secret inspect --showsecret --format '{{.SecretData}}' inventorymgr-app-db-password | tr -d '\n'
+     printf '@inventorymgr-db:5432/inventorymgr?sslmode=verify-full&sslrootcert=/run/secrets/db_ca'
+   } | podman secret create inventorymgr-database-url -
+   ```
+4. Copy the updated `quadlet/inventorymgr-db.container` to `~/.config/containers/systemd/`, run `systemctl --user daemon-reload`, and restart the backend (`systemctl --user restart inventorymgr-backend.service`).
 
 The production backend is Rust-only.
 The Rust regression harness lives in `tools/parity/`; `just setup` builds it.
@@ -322,7 +352,7 @@ Compose and Quadlet use `@db:5432/...?sslmode=verify-full&sslrootcert=/run/secre
 **Upgrading an existing deployment.** Back up first (see [Backups](#backups)), then:
 
 1. Pull the new images and run `just env` (creates `certs/`; an existing `.env` is left alone, so change `DATABASE_URL`/`TEST_DATABASE_URL` in it by hand to the form above).
-2. Quadlet: `podman secret rm inventorymgr-database-url`, recreate it with the new query string and the existing password (`podman secret inspect --showsecret inventorymgr-postgres-password`), run `just quadlet-secrets` for the three certificate secrets, copy the changed `quadlet/*.container` files, `systemctl --user daemon-reload`, restart database then backend.
+2. Quadlet: `podman secret rm inventorymgr-database-url`, recreate it with the new query string and the existing app password (`podman secret inspect --showsecret --format '{{.SecretData}}' inventorymgr-app-db-password | tr -d '\n'`), run `just quadlet-secrets` for the three certificate secrets, copy the changed `quadlet/*.container` files, `systemctl --user daemon-reload`, restart database then backend.
 3. Compose: `just up`. The database recreates its container and keeps the volume.
 
 **Rotating the server certificate.** Delete `certs/server.crt` and `certs/server.key` and rerun `just env`: the same CA signs a new certificate and clients need no change. (The script also reissues on its own when the certificate is within 30 days of expiry.) Compose: `podman compose up -d --force-recreate db`. Quadlet: `podman secret rm inventorymgr-db-server-crt inventorymgr-db-server-key`, `just quadlet-secrets`, `systemctl --user restart inventorymgr-db.service`.

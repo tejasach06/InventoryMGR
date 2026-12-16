@@ -14,7 +14,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-inventorymgr}
       APP_DB_USER: ${APP_DB_USER:-inventorymgr_app}
-      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
     # Database port is not published by default; backend reaches db on backend_net.
     # For host access, add a docker-compose.override.yml publishing 127.0.0.1:${POSTGRES_PORT:-5432}:5432.
     networks:
@@ -51,7 +51,7 @@ services:
       - "${BIND_ADDR:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
     environment:
       APP_ENV: ${APP_ENV:-production}
-      DATABASE_URL: postgresql://${APP_DB_USER:-inventorymgr_app}:${APP_DB_PASSWORD:-${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}}@db:5432/${POSTGRES_DB:-inventorymgr}?sslmode=verify-full&sslrootcert=/run/secrets/db_ca
+      DATABASE_URL: postgresql://${APP_DB_USER:-inventorymgr_app}:${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB:-inventorymgr}?sslmode=verify-full&sslrootcert=/run/secrets/db_ca
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in .env (just env generates it)}
       BACKUP_DIR: /var/lib/inventorymgr/backups

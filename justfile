@@ -84,20 +84,27 @@ quadlet-secrets:
 			echo "created $name"
 		fi
 	done
-	pg_exists=0
-	dburl_exists=0
-	secret_exists inventorymgr-postgres-password && pg_exists=1 || true
-	secret_exists inventorymgr-database-url && dburl_exists=1 || true
-	if [ "$pg_exists" -eq 1 ] && [ "$dburl_exists" -eq 1 ]; then
-		echo "database secrets exist — leaving them alone"
-	elif [ "$pg_exists" -eq 0 ] && [ "$dburl_exists" -eq 0 ]; then
+	if secret_exists inventorymgr-postgres-password; then
+		echo "inventorymgr-postgres-password exists — leaving it alone"
+	else
 		postgres_password="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 		printf '%s' "$postgres_password" | podman secret create inventorymgr-postgres-password - >/dev/null
-		printf 'postgresql://inventorymgr_app:%s@inventorymgr-db:5432/inventorymgr?sslmode=verify-full&sslrootcert=/run/secrets/db_ca' "$postgres_password" | podman secret create inventorymgr-database-url - >/dev/null
-		echo "created inventorymgr-postgres-password and inventorymgr-database-url"
+		echo "created inventorymgr-postgres-password"
+	fi
+	app_exists=0
+	dburl_exists=0
+	secret_exists inventorymgr-app-db-password && app_exists=1 || true
+	secret_exists inventorymgr-database-url && dburl_exists=1 || true
+	if [ "$app_exists" -eq 1 ] && [ "$dburl_exists" -eq 1 ]; then
+		echo "app database secrets exist — leaving them alone"
+	elif [ "$app_exists" -eq 0 ] && [ "$dburl_exists" -eq 0 ]; then
+		app_db_password="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+		printf '%s' "$app_db_password" | podman secret create inventorymgr-app-db-password - >/dev/null
+		printf 'postgresql://inventorymgr_app:%s@inventorymgr-db:5432/inventorymgr?sslmode=verify-full&sslrootcert=/run/secrets/db_ca' "$app_db_password" | podman secret create inventorymgr-database-url - >/dev/null
+		echo "created inventorymgr-app-db-password and inventorymgr-database-url"
 	else
-		echo "error: inventorymgr-postgres-password and inventorymgr-database-url must be created together" >&2
-		echo "delete the stale InventoryMGR database secret and rerun: podman secret rm inventorymgr-postgres-password inventorymgr-database-url" >&2
+		echo "error: inventorymgr-app-db-password and inventorymgr-database-url must be created together" >&2
+		echo "delete the stale InventoryMGR app database secret and rerun: podman secret rm inventorymgr-app-db-password inventorymgr-database-url" >&2
 		exit 1
 	fi
 

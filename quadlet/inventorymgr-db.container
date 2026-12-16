@@ -8,7 +8,9 @@ Network=inventorymgr-db.network
 Volume=inventorymgr-pgdata.volume:/var/lib/postgresql/data
 Environment=POSTGRES_USER=inventorymgr
 Environment=POSTGRES_DB=inventorymgr
+Environment=APP_DB_USER=inventorymgr_app
 Secret=inventorymgr-postgres-password,type=env,target=POSTGRES_PASSWORD
+Secret=inventorymgr-app-db-password,type=env,target=APP_DB_PASSWORD
 Secret=inventorymgr-db-server-crt,type=mount,target=db_server_crt
 Secret=inventorymgr-db-server-key,type=mount,target=db_server_key
 HealthCmd=pg_isready -U inventorymgr
