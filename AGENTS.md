@@ -72,8 +72,8 @@ just web-dev        # Next.js development server on :3000
 9. Deploy is `./deploy.sh` on `main`: Podman rootless Compose, service-local
    build contexts, `.dockerignore` excludes `.venv`/`node_modules`,
    healthchecks target `127.0.0.1`. The backend Dockerfile builds with Rust
-   and runs on Debian Trixie; the frontend builds Next.js standalone output
-   with Node.js and runs it in a Node.js image; the PostgreSQL Dockerfile
+   and runs on Alpine 3.24; the frontend builds Next.js standalone output
+   with Node.js Alpine and runs it in a Node.js Alpine image; the PostgreSQL Dockerfile
    builds `gosu` with Go and copies it into the PostgreSQL 17 Alpine image.
    Keep build tools out of these final stages.
 

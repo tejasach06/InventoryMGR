@@ -281,6 +281,6 @@ Container base images, including the PostgreSQL base and gosu builder in `postgr
 
 Next.js 16.4.3 is a security exception: the preceding minor is affected by critical advisories fixed in 16.4.1. Rust uses jsonwebtoken 10.3.0 with the `aws_lc_rs` backend, which avoids `rsa` 0.9 (RUSTSEC-2023-0071), and retains rand_core 0.6.4 to match argon2 0.5's password-hash trait family. These compatibility exceptions passed the dependency advisory scan; this does not establish upstream long-term support.
 
-Application image bases use Debian 13 (Trixie), a security exception to the older distribution baseline after the Debian 12 image scan reported numerous vendor-unfixed findings. Runtime package updates are applied during image builds. The frontend runtime excludes npm, Corepack, and Yarn; its healthcheck uses Node's built-in HTTP client rather than adding curl. The PostgreSQL deployment remains on its pinned Alpine image; this changes application/client images, not the database volume's distribution.
+Application image bases use Alpine Linux (`alpine:3.24` for the Rust backend runtime and `node:24.22.3-alpine` for the Next.js frontend). Runtime package updates are applied during image builds. The frontend runtime excludes npm, Corepack, and Yarn; its healthcheck uses Node's built-in HTTP client rather than adding curl. The PostgreSQL deployment also uses its pinned Alpine image.
 
 Reaudit after any non-frozen dependency resolution. Do not downgrade a patched package merely to reach N−1.
