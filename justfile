@@ -137,7 +137,7 @@ up-local: native-prereqs env db-up
 	(cd frontend && pnpm run start)
 
 api-dev:
-	cd backend-rust && cargo run --locked
+	cd backend-rust && APP_ENV="${APP_ENV:-development}" cargo run --locked
 
 web-dev:
 	cd frontend && pnpm run dev
