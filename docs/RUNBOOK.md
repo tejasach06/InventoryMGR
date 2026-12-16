@@ -178,6 +178,17 @@ COMMIT;
 
 Then set `POSTGRES_PASSWORD` (bootstrap superuser) and `APP_DB_PASSWORD` (the app role, defaults to `POSTGRES_PASSWORD` when unset) in `.env`, and rotate the superuser password with `ALTER ROLE inventorymgr PASSWORD '...'`. Verified on a database with 91 VM rows: afterwards the app role is `NOSUPERUSER`, owns the database and every table in `public`, and no data changes.
 
+### Rotating `APP_DB_PASSWORD` on an existing install
+
+Existing installs created before `just env` generated a separate `APP_DB_PASSWORD` have `inventorymgr_app` using the same password as `inventorymgr`. Compose still falls back to `POSTGRES_PASSWORD` when `APP_DB_PASSWORD` is unset so existing `.env` files continue to work. To separate the credentials:
+
+1. Generate a URL-safe password (avoid `@`, `:`, `/`, `?`, `#`, `%`): `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`.
+2. Update the role password in PostgreSQL as the superuser:
+   ```sql
+   ALTER ROLE inventorymgr_app PASSWORD '<NEW_APP_DB_PASSWORD>';
+   ```
+3. Set `APP_DB_PASSWORD=<NEW_APP_DB_PASSWORD>` in `.env` and recreate/restart the backend (`podman compose up -d backend`).
+
 The production backend is Rust-only.
 The Rust regression harness lives in `tools/parity/`; `just setup` builds it.
 

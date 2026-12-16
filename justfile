@@ -36,11 +36,13 @@ env:
 	    umask 077
 	    jwt_secret="$(openssl rand -hex 32)"
 	    postgres_password="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+	    app_db_password="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 	    sed \
 	        -e "s|^JWT_SECRET=.*|JWT_SECRET=${jwt_secret}|" \
 	        -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${postgres_password}|" \
+	        -e "s|^APP_DB_PASSWORD=.*|APP_DB_PASSWORD=${app_db_password}|" \
 	        .env.example > .env
-	    echo "wrote .env with generated JWT_SECRET and POSTGRES_PASSWORD"
+	    echo "wrote .env with generated JWT_SECRET, POSTGRES_PASSWORD, and APP_DB_PASSWORD"
 	fi
 
 build-prod:
