@@ -4,6 +4,9 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+for tool in podman openssl node curl; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "Missing required tool: $tool" >&2; exit 1; }
+done
 work="$(mktemp -d)"
 mkdir -p "$work/pg-bin"
 (cd tools/parity && env -u CARGO_TARGET_DIR cargo build --locked --bin pg-bridge)
@@ -46,7 +49,8 @@ export TEST_DATABASE_URL="postgresql://postgres@127.0.0.1:$db_port/inventorymgr_
 export PG_BIN_DIR="$work/pg-bin" PARITY_PG_CONTAINER="$container"
 export PARITY_PG_URL="postgresql://postgres@127.0.0.1:5432/inventorymgr_e2e"
 export DATABASE_URL="$TEST_DATABASE_URL" APP_ENV=test HOST=127.0.0.1
-export JWT_SECRET="$(openssl rand -hex 32)"
+JWT_SECRET="$(openssl rand -hex 32)"
+export JWT_SECRET
 export BACKUP_DIR="$work/backups"
 read -r backend_port frontend_port < <(node -e 'const n=require("net");const mk=c=>{const s=n.createServer();s.listen(0,"127.0.0.1",()=>c(s));};mk(a=>mk(b=>{console.log(a.address().port,b.address().port);a.close();b.close();}));')
 export INVENTORYMGR_API_URL="http://127.0.0.1:$backend_port"

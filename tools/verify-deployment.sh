@@ -3,10 +3,11 @@ set -Eeuo pipefail
 umask 077
 
 TARGET=${DEPLOY_VERIFY_TARGET:-tejas@192.168.0.21}
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+SSH=(ssh "${SSH_OPTS[@]}")
 RUN_LABEL=inventorymgr.verification.run
-# Must equal tools/parity/migration_head.txt; remote worker has no repo checkout.
-MIGRATION_HEAD=0028
+# Read from tools/parity/migration_head.txt in controller(); remote worker loads it via images.env.
+MIGRATION_HEAD=
 PHASE=preflight
 WORK=
 ROOT=
@@ -199,7 +200,7 @@ cleanup_mode() {
         fi
     done
     for entry in "${OWNED_FILES[@]}"; do
-        path=${entry%%:*}; expected=${entry#*:}
+        path=${entry%%|*}; expected=${entry#*|}
         if [[ -f $path ]]; then
             current=$(sha256sum "$path"); current=${current%% *}
             if [[ $current == "$expected" ]]; then rm -- "$path"; else cleanup_problem "Staged file changed: $path"; fi
@@ -450,7 +451,7 @@ run_quadlet() {
         [[ ! -e $name && ! -L $name ]] || fail "Quadlet source collision: $name"
         sum=$(sha256sum "$path"); sum=${sum%% *}
         cp --no-clobber "$path" "$name"
-        OWNED_FILES+=("$name:$sum"); record file "$name" "$sum"
+        OWNED_FILES+=("$name|$sum"); record file "$name" "$sum"
     done
     bounded 30s systemctl --user daemon-reload
     phase quadlet-start 'Starting systemd units with explicit readiness gates'
@@ -556,6 +557,8 @@ controller() {
     cd "$ROOT"
     local tool
     for tool in podman ssh scp flock timeout git jq node openssl sha256sum tar; do need "$tool"; done
+    MIGRATION_HEAD=$(tr -d '[:space:]' < "$ROOT/tools/parity/migration_head.txt")
+    [[ -n $MIGRATION_HEAD ]] || fail 'Missing migration head in tools/parity/migration_head.txt'
     [[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]] || fail 'Rootless Podman required on VM101'
     mkdir -p "$ROOT/.audit"
     exec 8> "$ROOT/.audit/deployment-verification.lock"
@@ -600,7 +603,7 @@ controller() {
     cp "$ROOT/tools/verify-deployment.sh" "$WORK/stage/worker.sh"
     node "$ROOT/tools/compose-to-json.mjs" "$ROOT/docker-compose.yml" > "$WORK/stage/docker-compose.json"
     cp -r "$ROOT/quadlet" "$WORK/stage/quadlet"
-    for tool in BACKEND BACKEND_TAG COMPOSE_FRONTEND COMPOSE_TAG QUADLET_FRONTEND QUADLET_TAG DB_IMAGE DB_TAG; do
+    for tool in BACKEND BACKEND_TAG COMPOSE_FRONTEND COMPOSE_TAG QUADLET_FRONTEND QUADLET_TAG DB_IMAGE DB_TAG MIGRATION_HEAD; do
         printf '%s=%q\n' "$tool" "${!tool}" >> "$WORK/stage/images.env"
     done
     cp "$WORK/stage/images.env" "$WORK/image-identities.env"
@@ -614,7 +617,7 @@ controller() {
     [[ $remote_home == /home/tejas ]] || fail "Unexpected remote home: $remote_home"
     REMOTE=$remote_home/.local/state/inventorymgr-deployment-verification/$RUN
     bounded 30s "${SSH[@]}" "$TARGET" "umask 077; mkdir -p '$remote_home/.local/state/inventorymgr-deployment-verification'; mkdir '$REMOTE'"
-    bounded 600s scp -q -o BatchMode=yes -o ConnectTimeout=10 "$WORK/images.tar" "$WORK/inputs.tar" "$TARGET:$REMOTE/"
+    bounded 600s scp -q "${SSH_OPTS[@]}" "$WORK/images.tar" "$WORK/inputs.tar" "$TARGET:$REMOTE/"
     bounded 30s "${SSH[@]}" "$TARGET" "tar -xf '$REMOTE/inputs.tar' -C '$REMOTE'; rm '$REMOTE/inputs.tar'"
     phase deploy "Verifying $MODE on Aspire"
     "${SSH[@]}" "$TARGET" "cd '$REMOTE' && bash worker.sh --worker '$RUN' '$MODE' '$REMOTE'" > "$WORK/worker.log" 2>&1

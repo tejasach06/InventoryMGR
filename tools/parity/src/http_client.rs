@@ -3,11 +3,19 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read};
+use std::sync::LazyLock;
 
 pub const PASSWORD: &str = "parity-only-correct-horse-battery";
 pub const ZERO: &str = "00000000-0000-0000-0000-000000000001";
 pub const SPEC: &str = include_str!("../openapi_baseline.json");
 const VOLATILE: &[&str] = &["created_at", "updated_at", "started_at", "finished_at", "last_login_at", "expires_at", "changed_at"];
+static TIMESTAMP_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{8}T\d{6}Z").expect("constant regex"));
+static DUMP_HEX_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-[0-9a-f]{32}(\.dump)").expect("constant regex"));
+static UUID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$").expect("constant regex"));
+static HEX64_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-fA-F]{64}$").expect("constant regex"));
+static TMP_DUMP_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^tmp[^/]+\.dump$").expect("constant regex"));
+static BACKUP_DUMP_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^inventorymgr-\d{8}T\d{6}Z-.*\.dump$").expect("constant regex"));
+static PATH_PARAM_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{[^}]+\}").expect("constant regex"));
 pub struct Upload<'a> { pub filename: &'a str, pub content: &'a [u8], pub mime: &'a str, pub fields: &'a [(&'a str, &'a str)] }
 pub struct Client {
     base: String,
@@ -16,16 +24,28 @@ pub struct Client {
     pub records: Vec<Value>,
     ids: Vec<(String, String)>,
     pub covered: BTreeSet<(String, String)>,
-    spec: Value,
+    routes: Vec<(String, Regex, BTreeSet<String>)>,
 }
-fn re(pattern: &str) -> Regex { Regex::new(pattern).expect("constant regex") }
+fn compile_routes(spec: &Value) -> Result<Vec<(String, Regex, BTreeSet<String>)>> {
+    let paths = spec["paths"].as_object().ok_or("Invalid OpenAPI spec: missing paths object")?;
+    let mut routes = Vec::with_capacity(paths.len());
+    for (template, operations) in paths {
+        let ops = operations.as_object().ok_or("Invalid OpenAPI spec: path operations must be an object")?;
+        let methods = ops.keys().cloned().collect();
+        let pattern = format!("^{}$", PATH_PARAM_RE.replace_all(template, "[^/]+"));
+        routes.push((template.clone(), Regex::new(&pattern)?, methods));
+    }
+    Ok(routes)
+}
 fn masked_case(text: &str) -> String {
-    let text = re(r"\d{8}T\d{6}Z").replace_all(text, "<timestamp>");
-    re(r"-[0-9a-f]{32}(\.dump)").replace_all(&text, "$1").into_owned()
+    let text = TIMESTAMP_RE.replace_all(text, "<timestamp>");
+    DUMP_HEX_RE.replace_all(&text, "$1").into_owned()
 }
 impl Client {
     pub fn new(port: u16) -> Result<Self> {
-        Ok(Self { base: format!("http://127.0.0.1:{port}"), http: reqwest::blocking::Client::builder().cookie_store(true).timeout(std::time::Duration::from_secs(45)).build()?, cookies: BTreeMap::new(), records: Vec::new(), ids: Vec::new(), covered: BTreeSet::new(), spec: serde_json::from_str(SPEC)? })
+        let spec: Value = serde_json::from_str(SPEC)?;
+        let routes = compile_routes(&spec)?;
+        Ok(Self { base: format!("http://127.0.0.1:{port}"), http: reqwest::blocking::Client::builder().cookie_store(true).timeout(std::time::Duration::from_secs(45)).build()?, cookies: BTreeMap::new(), records: Vec::new(), ids: Vec::new(), covered: BTreeSet::new(), routes })
     }
     pub fn clear_cookies(&mut self) -> Result<()> { self.cookies.clear(); self.http = reqwest::blocking::Client::builder().cookie_store(true).timeout(std::time::Duration::from_secs(45)).build()?; Ok(()) }
     pub fn cookies(&self) -> &BTreeMap<String, String> {
@@ -58,13 +78,13 @@ impl Client {
             }
             Value::Array(items) => { for item in items { *item = self.normalize(item.take(), key); } }
             Value::String(text) => {
-                if re(r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$").is_match(text) {
+                if UUID_RE.is_match(text) {
                     let alias = if let Some((_, alias)) = self.ids.iter().find(|(id, _)| id == text) { alias.clone() } else { let alias = format!("<uuid:{}>", self.ids.len()); self.ids.push((text.clone(), alias.clone())); alias }; *text = alias;
-                } else if ["network_precondition", "mapping_precondition"].contains(&key) && re(r"^[0-9a-fA-F]{64}$").is_match(text) {
+                } else if ["network_precondition", "mapping_precondition"].contains(&key) && HEX64_RE.is_match(text) {
                     let alias = if let Some((_, alias)) = self.ids.iter().find(|(id, _)| id == text) { alias.clone() } else { let alias = format!("<token:{}>", self.ids.len()); self.ids.push((text.clone(), alias.clone())); alias }; *text = alias;
                 } else if VOLATILE.contains(&key) { *text = "<timestamp>".into(); }
-                else if key == "filename" && re(r"^tmp[^/]+\.dump$").is_match(text) { *text = "<restore-upload>.dump".into(); }
-                else if re(r"^inventorymgr-\d{8}T\d{6}Z-.*\.dump$").is_match(text) { *text = masked_case(text); }
+                else if key == "filename" && TMP_DUMP_RE.is_match(text) { *text = "<restore-upload>.dump".into(); }
+                else if BACKUP_DUMP_RE.is_match(text) { *text = masked_case(text); }
             }
             _ => {}
         }
@@ -105,13 +125,15 @@ impl Client {
         let normalized = self.normalize(body.clone(), ""); let mut case = label.map(str::to_owned).unwrap_or_else(|| format!("{method} {path}")); for (id, alias) in &self.ids { case = case.replace(id, alias); }
         let mut security = serde_json::Map::new(); for name in ["X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy", "Permissions-Policy"] { if let Some(value) = headers.get(name) { security.insert(name.to_ascii_lowercase(), json!(value.to_str()?)); } }
         self.records.push(json!({"case": masked_case(&case), "status": status, "content_type": content_type, "body": normalized, "cookies": cookies, "headers": security}));
-        for (template, operations) in self.spec["paths"].as_object().unwrap() { if operations.get(method.to_ascii_lowercase()).is_some() { let pattern = format!("^{}$", re(r"\{[^}]+\}").replace_all(template, "[^/]+")); if re(&pattern).is_match(path.split('?').next().unwrap()) { self.covered.insert((method.to_ascii_lowercase(), template.clone())); } } }
+        let request_path = path.split_once('?').map_or(path, |(p, _)| p);
+        let lower_method = method.to_ascii_lowercase();
+        for (template, regex, methods) in &self.routes { if methods.contains(&lower_method) && regex.is_match(request_path) { self.covered.insert((lower_method.clone(), template.clone())); } }
         Ok((status, body, raw))
     }
     pub fn call(&mut self, method: &str, path: &str, payload: Option<Value>) -> Result<Value> { Ok(self.request(method, path, payload, true, None, None)?.1) }
     pub fn must(&mut self, method: &str, path: &str, payload: Option<Value>) -> Result<Value> { self.must_upload(method, path, payload, None) }
     pub fn must_upload(&mut self, method: &str, path: &str, payload: Option<Value>, upload: Option<Upload<'_>>) -> Result<Value> { let (status, body, _) = self.request(method, path, payload, true, upload, None)?; if !(200..300).contains(&status) { return Err(format!("{method} {path}: expected success, got {status}: {body}").into()); } Ok(body) }
-    pub fn check_coverage(&self) -> Result<usize> { let mut missing = Vec::new(); let mut count = 0; for (path, methods) in self.spec["paths"].as_object().unwrap() { for method in methods.as_object().unwrap().keys() { if ["get", "post", "put", "patch", "delete"].contains(&method.as_str()) { count += 1; if !self.covered.contains(&(method.clone(), path.clone())) { missing.push(format!("{method} {path}")); } } } } if !missing.is_empty() { return Err(format!("Frozen operations not exercised: {missing:?}").into()); } Ok(count) }
+    pub fn check_coverage(&self) -> Result<usize> { let mut missing = Vec::new(); let mut count = 0; for (path, _, methods) in &self.routes { for method in methods { if ["get", "post", "put", "patch", "delete"].contains(&method.as_str()) { count += 1; if !self.covered.contains(&(method.clone(), path.clone())) { missing.push(format!("{method} {path}")); } } } } if !missing.is_empty() { return Err(format!("Frozen operations not exercised: {missing:?}").into()); } Ok(count) }
 }
 fn xml_events(bytes: &[u8]) -> Result<Vec<quick_xml::events::Event<'static>>> { let mut reader = quick_xml::Reader::from_reader(bytes); let mut out = Vec::new(); loop { let event = reader.read_event()?.into_owned(); if matches!(event, quick_xml::events::Event::Eof) { break; } out.push(event); } Ok(out) }
 // Mirrors Python csv.reader(io.StringIO(text)): blank lines yield [] and a leading BOM stays in the first field.
@@ -223,5 +245,17 @@ mod parser_tests {
         assert_eq!(python_csv("a\n\n"), vec![vec!["a"], vec![]]);
         assert!(python_csv("").is_empty());
         assert_eq!(python_csv("\"open"), vec![vec!["open"]]);
+    }
+
+    #[test]
+    fn compile_routes_validates_spec_and_matches_templates() {
+        assert!(compile_routes(&json!({})).is_err());
+        assert!(compile_routes(&json!({"paths": {"/items": "not-an-object"}})).is_err());
+        let routes = compile_routes(&json!({"paths": {"/api/items/{id}": {"get": {}, "delete": {}}}})).unwrap();
+        assert_eq!(routes.len(), 1);
+        assert!(routes[0].1.is_match("/api/items/123"));
+        assert!(!routes[0].1.is_match("/api/items/123/extra"));
+        assert!(routes[0].2.contains("get"));
+        assert!(routes[0].2.contains("delete"));
     }
 }
