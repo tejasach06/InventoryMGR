@@ -379,7 +379,7 @@ export function InventoryPage() {
         {bulkSuccess ? <Alert tone="success">{bulkSuccess}</Alert> : null}
         {bulkError && !bulkFailureDetails ? <Alert tone="error">{bulkError}</Alert> : null}
         {bulkFailureDetails && bulkFailureDetails.failed.length > 0 && (
-          <div role="alert" className="mb-4 rounded-xl border border-[var(--color-criticality-critical)]/40 bg-[var(--color-criticality-critical-bg)] p-4 text-sm text-[var(--color-criticality-critical)]">
+          <Alert tone="error" className="mb-4">
             <div className="flex items-center justify-between gap-3 font-semibold mb-2">
               <span>Bulk update completed with errors ({bulkFailureDetails.updated} updated, {bulkFailureDetails.failed.length} failed)</span>
               <button
@@ -401,7 +401,7 @@ export function InventoryPage() {
                 </div>
               ))}
             </div>
-          </div>
+          </Alert>
         )}
         {vms.isLoading ? <TableSkeleton rows={8} cols={7} /> : null}
         {vms.data && vms.data.items.length > 0 ? (

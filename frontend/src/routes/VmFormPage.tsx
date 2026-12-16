@@ -823,10 +823,9 @@ export function VmFormPage({ mode }: { mode: 'create' | 'edit' }) {
         <SectionNav titles={['Identity', 'Location', 'Hardware', 'Network', 'Operating System', 'Ownership', 'Operations', 'Security', 'Notes & Tags']} />
         <form className="space-y-5 pb-20" onSubmit={submit} onBlur={validateOnBlur} noValidate>
           {summary.length > 0 && (
-            <div ref={summaryRef} tabIndex={-1} role="alert" aria-labelledby="form-error-summary-title"
-              className="rounded-xl border border-[var(--color-criticality-critical)]/40 bg-[var(--color-criticality-critical-bg)] p-4 text-sm text-[var(--color-text-primary)]">
-              <p id="form-error-summary-title" className="font-semibold">Fix {summary.length} {summary.length === 1 ? 'problem' : 'problems'} before saving</p>
-              <ul className="mt-2 list-disc space-y-1 pl-5">
+            <Alert ref={summaryRef} tabIndex={-1} aria-labelledby="form-error-summary-title" tone="error">
+              <p id="form-error-summary-title" className="font-semibold text-[var(--color-text-primary)]">Fix {summary.length} {summary.length === 1 ? 'problem' : 'problems'} before saving</p>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-[var(--color-text-primary)]">
                 {summary.map((item) => (
                   <li key={item.id}>
                     <a className="underline" href={`#${item.id}`}
@@ -836,7 +835,7 @@ export function VmFormPage({ mode }: { mode: 'create' | 'edit' }) {
                   </li>
                 ))}
               </ul>
-            </div>
+            </Alert>
           )}
           <SectionCard title="Identity">
             <div className="grid gap-4 lg:grid-cols-3">
