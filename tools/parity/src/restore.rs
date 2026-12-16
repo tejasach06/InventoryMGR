@@ -118,8 +118,7 @@ fn readable_archive(directory: &Path, archive: &Path, environment: &HashMap<Stri
 }
 
 fn spawn_backend(binary: &Path, environment: &HashMap<String, String>, log: &File, port: u16) -> Result<Process> {
-    let mut process = Process(Command::new(binary).envs(environment).current_dir(common::root())
-        .stdout(log.try_clone()?).stderr(log.try_clone()?).spawn()?);
+    let mut process = Process::spawn_with_log(binary, environment, log)?;
     common::wait_ready(&mut process.0, port)?;
     Ok(process)
 }
@@ -223,14 +222,10 @@ pub fn run(binary: &Path, output: &Path) -> Result<()> {
     let scratch_guard = Scratch::new(&std::env::temp_dir(), "inventorymgr-restore-")?;
     let scratch = &scratch_guard.0;
     let release = scratch.join("restore-release");
-    let mut container = Container { name: format!("inventorymgr-rust-parity-{}", common::token(6)), port: 0 };
+    let container = Container::start()?;
     let mut cleanup = Cleanup::default();
     cleanup.releases.push(release.clone());
     let mut results = json!({});
-    common::command(&["podman", "run", "--detach", "--name", &container.name, "--publish", "127.0.0.1::5432", "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "docker.io/library/postgres:17-bookworm@sha256:858bb5e98eed02eb8cafbcdc007f9a65d1b613972028944a8ec2133ccaf80d27"])?;
-    container.port = common::command(&["podman", "port", &container.name, "5432/tcp"])?.rsplit(':').next().ok_or("Missing PostgreSQL port")?.parse()?;
-    wait_until(|| Ok(Command::new("podman").args(["exec", &container.name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"])
-        .stdout(Stdio::null()).stderr(Stdio::null()).status()?.success()), "PostgreSQL readiness timed out", 30)?;
     container.create_db("parity_restore")?;
     let sql = |text: &str| container.sql("parity_restore", text);
     let pg_bin = scratch.join("pg-bin");
@@ -238,17 +233,7 @@ pub fn run(binary: &Path, output: &Path) -> Result<()> {
     let restore_entered = scratch.join("restore-entered");
     barrier(&pg_bin, "pg_restore", "before", &restore_entered, &release, false, false, Some(30_000), "live")?;
     let http_port = common::free_port()?;
-    let environment = HashMap::from([
-        ("APP_ENV".into(), "test".into()),
-        ("DATABASE_URL".into(), container.url("parity_restore")),
-        ("JWT_SECRET".into(), common::token(32)),
-        ("HOST".into(), "127.0.0.1".into()),
-        ("PORT".into(), http_port.to_string()),
-        ("BACKUP_DIR".into(), scratch.join("backups").to_string_lossy().into_owned()),
-        ("PG_BIN_DIR".into(), pg_bin.to_string_lossy().into_owned()),
-        ("PARITY_PG_CONTAINER".into(), container.name.clone()),
-        ("PARITY_PG_URL".into(), "postgresql://postgres@127.0.0.1:5432/parity_restore".into()),
-    ]);
+    let environment = container.bridge_env("parity_restore", http_port, &scratch.join("backups"), &pg_bin);
     let log = File::create(output.join("backend.log"))?;
     cleanup.process = Some(spawn_backend(&binary, &environment, &log, http_port)?);
     let mut admin = Client::new(http_port)?;
