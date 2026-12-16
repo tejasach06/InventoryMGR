@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 077
+# Git Bash on Windows rewrites arguments that look like POSIX paths before native podman sees them.
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
 TARGET=${DEPLOY_VERIFY_TARGET:-tejas@192.168.0.21}
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
@@ -29,6 +31,12 @@ QUADLET_STAGED=0
 BACKUP_OWNED=0
 BACKUP_ID=
 CLEANUP_ERRORS=0
+# local mode: verify the Compose stack on this machine's Podman instead of an Aspire host over SSH.
+LOCAL=0
+PROJECT_PREFIX=${VERIFY_PROJECT_PREFIX:-imgr}
+CERTS=
+DB_PORT=
+CURRENT=
 
 fail() { printf 'ERROR [%s]: %s\n' "$PHASE" "$*" >&2; exit 1; }
 note() { printf '%s [%s] %s\n' "$(date -u +%FT%TZ)" "$PHASE" "$*"; }
@@ -39,7 +47,10 @@ record() { printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >> "$WORK/ownership.tsv"; }
 image_id() { podman image inspect --format '{{.Id}}' "$1"; }
 container_id() { podman container inspect --format '{{.Id}}' "$1"; }
 
-port_free() { [[ -z $(ss -H -ltn "sport = :$1") ]]; }
+# A listener answers a plain TCP connect; unlike ss this also works in Git Bash on Windows.
+listening() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+port_free() { ! listening "$1"; }
+native_path() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 
 fixed_preflight() {
     local name unit path
@@ -50,7 +61,7 @@ fixed_preflight() {
         ! podman network exists "$name" || fail "Network $name already exists"
     done
     ! podman volume exists inventorymgr-pgdata || fail 'Volume inventorymgr-pgdata already exists'
-    for name in inventorymgr-jwt-secret inventorymgr-encryption-key inventorymgr-postgres-password inventorymgr-database-url; do
+    for name in inventorymgr-jwt-secret inventorymgr-encryption-key inventorymgr-postgres-password inventorymgr-database-url inventorymgr-db-ca inventorymgr-db-server-crt inventorymgr-db-server-key; do
         ! podman secret exists "$name" || fail "Secret already exists: $name"
     done
     for name in localhost/inventorymgr-postgres:latest localhost/inventorymgr-backend:latest localhost/inventorymgr-frontend:latest; do
@@ -69,10 +80,24 @@ fixed_preflight() {
     port_free 8000 || fail 'Port 8000 is occupied'
 }
 
+# The database checks run openssl s_client with the hybrid group, which needs OpenSSL 3.5 or newer.
+need_pqc_openssl() {
+    local version
+    version=$(openssl version | awk '{print $2}'); version=${version%%-*}
+    [[ $(printf '%s\n3.5.0\n' "$version" | sort -V | head -n 1) == 3.5.0 ]] || fail "openssl $version cannot offer X25519MLKEM768; 3.5 or newer is required"
+}
+
+local_preflight() {
+    local tool
+    for tool in podman curl jq openssl timeout sha256sum; do need "$tool"; done
+    need_pqc_openssl
+}
+
 remote_preflight() {
     local tool free_kb
     [[ $(id -un) == tejas ]] || fail 'Aspire worker must run as tejas'
     for tool in podman systemctl journalctl curl jq openssl ss flock timeout sha256sum tar; do need "$tool"; done
+    need_pqc_openssl
     [[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]] || fail 'Rootless Podman required'
     systemctl --user show-environment >/dev/null || fail 'User systemd bus unavailable; provision the login session first'
     bounded 30s podman compose version >/dev/null 2>&1 || fail 'Podman Compose provider unavailable'
@@ -124,8 +149,10 @@ remember_container() {
 }
 
 compose() {
-    bounded 900s env -i HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
-        podman compose --project-name "imgr-$RUN" --file "$WORK/compose.yml" "$@"
+    # Windows podman needs its whole environment (profile paths, machine connection), so local mode keeps it.
+    local -a clean=(env -i HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}")
+    (( ! LOCAL )) || clean=(env)
+    bounded 900s "${clean[@]}" podman compose --project-name "${PROJECT_PREFIX}-${RUN,,}" --file "$(native_path "$WORK/compose.yml")" "$@"
 }
 
 remember_compose() {
@@ -242,7 +269,9 @@ cleanup_mode() {
         else cleanup_problem 'Backup directory identity changed; left untouched'; fi
     fi
     if [[ -d $WORK/backups ]]; then
-        bounded 30s podman unshare rm -rf -- "$WORK/backups" || cleanup_problem 'Compose backup directory remains'
+        # Rootless backups are owned by a subuid, so only podman unshare can delete them; podman unshare does not exist on Windows.
+        { (( LOCAL )) && rm -rf -- "$WORK/backups" 2>/dev/null; } || bounded 30s podman unshare rm -rf -- "$WORK/backups" \
+            || cleanup_problem 'Compose backup directory remains'
     fi
     OWNED_CONTAINERS=(); OWNED_FILES=(); OWNED_SECRETS=(); OWNED_NETWORKS=(); OWNED_VOLUMES=()
     QUADLET_STAGED=0; BACKUP_OWNED=0
@@ -265,6 +294,7 @@ worker_finish() {
         fi
     done
     rm -f "$WORK/credentials" "$WORK/images.tar"
+    rm -rf -- "$WORK/certs" # the per-run private CA key must not outlive the run
     podman ps -a --format '{{.ID}} {{.Names}}' | sort > "$WORK/evidence/containers-after.txt"
     if ! cmp -s "$WORK/evidence/containers-before.txt" "$WORK/evidence/containers-after.txt"; then cleanup_problem 'Container identities differ from baseline'; fi
     if (( rc == 0 && CLEANUP_ERRORS > 0 )); then rc=1; fi
@@ -288,6 +318,7 @@ http_checks() {
     local body status
     body=$(bounded 8s curl --noproxy '*' -fsS --max-time 5 "http://127.0.0.1:$API_PORT/api/health") || return
     jq -e '.status == "ok"' <<< "$body" >/dev/null || return
+    [[ -n $WEB ]] || return 0 # local mode runs the database and backend only
     body=$(bounded 8s curl --noproxy '*' -fsS --max-time 5 "http://127.0.0.1:$WEB_PORT/api/health") || return
     jq -e '.status == "ok"' <<< "$body" >/dev/null || return
     status=$(bounded 8s curl --noproxy '*' -sS -o /dev/null --max-time 5 -w '%{http_code}' "http://127.0.0.1:$WEB_PORT/") || return
@@ -298,20 +329,71 @@ http_checks() {
 
 check_services() {
     local name state expected
-    for name in "$DB" "$API" "$WEB"; do
+    local -a names=("$DB" "$API"); [[ -z $WEB ]] || names+=("$WEB")
+    for name in "${names[@]}"; do
         state=$(podman inspect "$name" --format '{{.State.Status}} {{.State.Health.Status}} {{.RestartCount}}')
         [[ $state == 'running healthy 0' ]] || return 1
     done
     [[ $(podman inspect "$DB" --format '{{.Image}}') == "$DB_IMAGE" ]] || fail 'Database image identity mismatch'
     [[ $(podman inspect "$API" --format '{{.Image}}') == "$BACKEND" ]] || fail 'Backend image identity mismatch'
-    expected=$COMPOSE_FRONTEND; [[ $CURRENT == compose ]] || expected=$QUADLET_FRONTEND
-    [[ $(podman inspect "$WEB" --format '{{.Image}}') == "$expected" ]] || fail 'Frontend image identity mismatch'
+    if [[ -n $WEB ]]; then
+        expected=$COMPOSE_FRONTEND; [[ $CURRENT == compose ]] || expected=$QUADLET_FRONTEND
+        [[ $(podman inspect "$WEB" --format '{{.Image}}') == "$expected" ]] || fail 'Frontend image identity mismatch'
+    fi
     if [[ $CURRENT == quadlet ]]; then
-        for name in "$DB" "$API" "$WEB"; do
+        for name in "${names[@]}"; do
             [[ $(systemctl --user show "$name.service" -p ActiveState --value) == active ]] || return 1
             [[ $(systemctl --user show "$name.service" -p NRestarts --value) == 0 ]] || return 1
         done
     fi
+}
+
+# s_client against the database with this run's private CA. Compose publishes the port on loopback; the Quadlet
+# database network is only reachable from the rootless network namespace, so connect to the container IP from there.
+tls_connect() {
+    local -a netns=() verify target
+    if [[ $CURRENT == quadlet ]]; then
+        netns=(podman unshare --rootless-netns)
+        target=$(podman inspect "$DB" --format '{{(index .NetworkSettings.Networks "inventorymgr-db").IPAddress}}'):5432
+        verify=(-verify_hostname inventorymgr-db)
+    else
+        target=127.0.0.1:$DB_PORT
+        verify=(-verify_ip 127.0.0.1)
+    fi
+    bounded 15s "${netns[@]}" openssl s_client -connect "$target" -starttls postgres \
+        -CAfile "$(native_path "$CERTS/ca.crt")" -verify_return_error "${verify[@]}" "$@" < /dev/null 2>&1
+}
+
+assert_db_tls() {
+    local out end ssl plain
+    # The server never reports the negotiated group, so a handshake that offers only the hybrid group is the proof.
+    # A freshly published port can accept TCP before the server answers, so retry the first handshake briefly.
+    end=$((SECONDS + 60))
+    until out=$(tls_connect -tls1_3 -groups X25519MLKEM768); do
+        (( SECONDS < end )) || fail "X25519MLKEM768 handshake with the database failed: $(tail -n 8 <<< "$out" | tr "\n" "|")"
+        sleep 2
+    done
+    grep -q 'Negotiated TLS1.3 group: X25519MLKEM768' <<< "$out" || fail 'Database did not negotiate X25519MLKEM768'
+    grep -q 'Verify return code: 0 (ok)' <<< "$out" || fail 'Database certificate did not verify against the private CA'
+    if out=$(tls_connect -max_protocol TLSv1.2); then fail 'Database accepted a TLS 1.2 handshake'; fi
+    grep -qi 'alert' <<< "$out" || fail "TLS 1.2 attempt failed without a protocol alert: $(tail -n 3 <<< "$out")"
+    if out=$(bounded 15s podman exec "$DB" sh -c 'PGSSLMODE=disable PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atqc "SELECT 1"' 2>&1); then
+        fail 'Database accepted a plaintext TCP connection'
+    fi
+    grep -q 'no encryption' <<< "$out" || fail "Plaintext TCP was refused for the wrong reason: $out"
+    # The backend pool opens its connections lazily, so give it time to show up in pg_stat_ssl.
+    end=$((SECONDS + 60))
+    while :; do
+        read -r ssl plain < <(bounded 10s podman exec "$DB" psql -U inventorymgr -d inventorymgr -Atqc \
+            "SELECT count(*) FILTER (WHERE s.ssl), count(*) FILTER (WHERE NOT s.ssl) FROM pg_stat_ssl s JOIN pg_stat_activity a USING (pid) WHERE a.usename = 'inventorymgr_app' AND a.client_addr IS NOT NULL" | tr '|' ' ')
+        (( ssl > 0 )) && break
+        (( SECONDS < end )) || fail 'pg_stat_ssl shows no backend connection with ssl = true'
+        sleep 2
+    done
+    (( plain == 0 )) || fail "pg_stat_ssl shows $plain backend connections without ssl"
+    # Maintenance inside the container uses the local socket, which stays open without TLS.
+    bounded 60s podman exec "$DB" sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --schema-only -f /dev/null' || fail 'Local-socket pg_dump failed'
+    note "$CURRENT: db_tls=X25519MLKEM768,tls1.2_refused,plaintext_refused,backend_ssl=$ssl,socket_backup=ok"
 }
 
 assert_runtime() {
@@ -320,11 +402,12 @@ assert_runtime() {
     [[ $actual == "$MIGRATION_HEAD" ]] || fail "Unexpected migration ledger: $actual"
     for name in pg_dump pg_restore; do
         version=$(bounded 10s podman exec "$API" "$name" --version)
-        [[ $version == *'(PostgreSQL) 17.'* ]] || fail "Wrong PostgreSQL client version: $version"
+        [[ $version == *'(PostgreSQL) 18.'* ]] || fail "Wrong PostgreSQL client version: $version"
     done
     [[ $(bounded 10s podman exec "$API" id -u) == 1000 ]] || fail 'Backend is not UID 1000'
-    [[ $(podman inspect "$WEB" --format '{{.Config.User}}') == 1000:1000 ]] || fail 'Frontend is not UID 1000'
+    [[ -z $WEB || $(podman inspect "$WEB" --format '{{.Config.User}}') == 1000:1000 ]] || fail 'Frontend is not UID 1000'
     wait_for check_services
+    assert_db_tls
     end=$((SECONDS + 60))
     while (( SECONDS < end )); do
         check_services || fail 'Service exited, restarted, or became unhealthy during observation'
@@ -342,13 +425,13 @@ run_compose() {
     ports=()
     while (( ${#ports[@]} < 3 )); do
         local candidate=$((20000 + RANDOM % 40000))
-        [[ " ${ports[*]} " == *" $candidate "* ]] || [[ -n $(ss -Htln "sport = :$candidate") ]] || ports+=("$candidate")
+        [[ " ${ports[*]} " == *" $candidate "* ]] || listening "$candidate" || ports+=("$candidate")
     done
     password=$(openssl rand -hex 32); jwt=$(openssl rand -hex 32); enc=$(openssl rand -base64 32)
     printf '%s\n%s\n%s\n' "$password" "$jwt" "$enc" > "$WORK/credentials"
     printf '%s\n' "${ports[@]}" > "$WORK/ports"
     # compose.yml holds JSON (valid YAML) so jq can rewrite it without a YAML library on the worker.
-    jq --arg run "$RUN" --arg password "$password" --arg jwt "$jwt" --arg enc "$enc" --arg work "$WORK" \
+    jq --arg run "$RUN" --arg password "$password" --arg jwt "$jwt" --arg enc "$enc" --arg work "$(native_path "$WORK")" \
         --arg db_tag "$DB_TAG" --arg backend_tag "$BACKEND_TAG" --arg frontend_tag "$COMPOSE_TAG" \
         --argjson ports "$(printf '%s\n' "${ports[@]}" | jq -sc .)" '
         $run as $r
@@ -366,15 +449,25 @@ run_compose() {
         | .services.db.environment = {POSTGRES_USER: "inventorymgr", POSTGRES_DB: "inventorymgr", POSTGRES_PASSWORD: $password}
         | .services.db.healthcheck.test = ["CMD-SHELL", "pg_isready -U inventorymgr"]
         | .services.backend.userns_mode = "keep-id:uid=1000,gid=1000"
-        | .services.backend.environment = {APP_ENV: "development", DATABASE_URL: "postgresql://inventorymgr_app:\($password)@db:5432/inventorymgr", JWT_SECRET: $jwt, ENCRYPTION_KEY: $enc, BACKUP_DIR: "/var/lib/inventorymgr/backups", SESSION_COOKIE_NAME: "imgr_\($r)", CSRF_COOKIE_NAME: "csrf_\($r)"}
+        | .services.backend.environment = {APP_ENV: "development", DATABASE_URL: "postgresql://inventorymgr_app:\($password)@db:5432/inventorymgr?sslmode=verify-full&sslrootcert=/run/secrets/db_ca", JWT_SECRET: $jwt, ENCRYPTION_KEY: $enc, BACKUP_DIR: "/var/lib/inventorymgr/backups", SESSION_COOKIE_NAME: "imgr_\($r)", CSRF_COOKIE_NAME: "csrf_\($r)"}
         | .services.backend.volumes = ["\($work)/backups:/var/lib/inventorymgr/backups:z"]
         | .services.frontend.environment = {INVENTORYMGR_API_URL: "http://backend:8000", CSRF_COOKIE_NAME: "csrf_\($r)"}
+        | .secrets.db_ca.file = "\($work)/certs/ca.crt"
+        | .secrets.db_server_crt.file = "\($work)/certs/server.crt"
+        | .secrets.db_server_key.file = "\($work)/certs/server.key"
         | .volumes.pgdata = {labels: {"inventorymgr.verification.run": $r}}
-        | .networks = {frontend_net: {labels: {"inventorymgr.verification.run": $r}}, backend_net: {internal: true, labels: {"inventorymgr.verification.run": $r}}}
-    ' "$WORK/docker-compose.json" > "$WORK/compose.yml"
+        # backend_net is internal; the host-side TLS probe reaches the published database port through probe_net.
+        | .services.db.networks = ["backend_net", "probe_net"]
+        | .networks = {frontend_net: {labels: {"inventorymgr.verification.run": $r}}, backend_net: {internal: true, labels: {"inventorymgr.verification.run": $r}}, probe_net: {labels: {"inventorymgr.verification.run": $r}}}
+    ' < "$WORK/docker-compose.json" > "$WORK/compose.yml"
+    if (( LOCAL )); then
+        # No frontend image in local mode; keep-id user namespaces are rootless-only and the local machine may be rootful.
+        jq 'del(.services.frontend) | del(.services.backend.userns_mode)' \
+            < "$WORK/compose.yml" > "$WORK/compose.local.yml" && mv "$WORK/compose.local.yml" "$WORK/compose.yml"
+    fi
     mapfile -t SECRETS < "$WORK/credentials"
     mapfile -t ports < "$WORK/ports"
-    API_PORT=${ports[1]}; WEB_PORT=${ports[2]}
+    DB_PORT=${ports[0]}; API_PORT=${ports[1]}; WEB_PORT=${ports[2]}
     record compose "imgr-$RUN" "$WORK/compose.yml"
     compose up --no-build -d db > "$WORK/evidence/compose-start.log" 2>&1
     remember_compose
@@ -384,20 +477,20 @@ run_compose() {
     compose up --no-build -d >> "$WORK/evidence/compose-start.log" 2>&1
     remember_compose
     API=$(podman ps -a --filter "label=$RUN_LABEL=$RUN" --filter 'label=com.docker.compose.service=backend' --format '{{.Names}}')
-    WEB=$(podman ps -a --filter "label=$RUN_LABEL=$RUN" --filter 'label=com.docker.compose.service=frontend' --format '{{.Names}}')
-    [[ -n $API && -n $WEB ]] || fail 'Compose application identities unavailable'
+    WEB=; (( LOCAL )) || WEB=$(podman ps -a --filter "label=$RUN_LABEL=$RUN" --filter 'label=com.docker.compose.service=frontend' --format '{{.Names}}')
+    [[ -n $API ]] && { (( LOCAL )) || [[ -n $WEB ]]; } || fail 'Compose application identities unavailable'
     wait_for http_checks
     assert_runtime
     collect
     phase compose-restart 'Restarting application containers against the same volume'
-    compose restart backend frontend > "$WORK/evidence/compose-restart.log" 2>&1
+    compose restart backend $( (( LOCAL )) || echo frontend ) > "$WORK/evidence/compose-restart.log" 2>&1
     wait_for http_checks
     assert_runtime
     collect
     phase compose-cleanup 'Removing only the verification Compose project'
     cleanup_mode
     (( CLEANUP_ERRORS == 0 )) || fail 'Compose cleanup failed; Quadlet will not start'
-    port_free "$API_PORT" && port_free "$WEB_PORT" || fail 'Compose listener remains'
+    port_free "$API_PORT" && { (( LOCAL )) || port_free "$WEB_PORT"; } || fail 'Compose listener remains'
     printf 'compose=passed\n' >> "$WORK/evidence/checks.env"
 }
 
@@ -419,7 +512,10 @@ run_quadlet() {
     create_secret inventorymgr-jwt-secret "$jwt"
     create_secret inventorymgr-encryption-key "$enc"
     create_secret inventorymgr-postgres-password "$password"
-    create_secret inventorymgr-database-url "postgresql://inventorymgr_app:$password@inventorymgr-db:5432/inventorymgr"
+    create_secret inventorymgr-database-url "postgresql://inventorymgr_app:$password@inventorymgr-db:5432/inventorymgr?sslmode=verify-full&sslrootcert=/run/secrets/db_ca"
+    create_secret inventorymgr-db-ca "$(cat "$CERTS/ca.crt")"
+    create_secret inventorymgr-db-server-crt "$(cat "$CERTS/server.crt")"
+    create_secret inventorymgr-db-server-key "$(cat "$CERTS/server.key")"
     record intent-directory "$HOME/inventorymgr-backups"
     mkdir "$HOME/inventorymgr-backups"; BACKUP_OWNED=1
     BACKUP_ID=$(stat -c '%d:%i' "$HOME/inventorymgr-backups")
@@ -474,14 +570,16 @@ run_quadlet() {
 }
 
 worker() {
-    RUN=$1; MODE=$2; WORK=$3
+    RUN=$1; MODE=$2; WORK=$3; CERTS=$WORK/certs
     [[ $RUN =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$ ]] || fail 'Invalid run ID'
     [[ $MODE == all || $MODE == compose || $MODE == quadlet ]] || fail 'Invalid worker mode'
-    [[ $WORK == "$HOME/.local/state/inventorymgr-deployment-verification/$RUN" ]] || fail 'Invalid work directory'
-    need flock
-    mkdir -p "$HOME/.local/state/inventorymgr-deployment-verification"
-    exec 9> "$HOME/.local/state/inventorymgr-deployment-verification/lock"
-    flock -n 9 || fail 'Another deployment verifier holds the Aspire lock'
+    (( LOCAL )) || [[ $WORK == "$HOME/.local/state/inventorymgr-deployment-verification/$RUN" ]] || fail 'Invalid work directory'
+    if (( ! LOCAL )); then
+        need flock
+        mkdir -p "$HOME/.local/state/inventorymgr-deployment-verification"
+        exec 9> "$HOME/.local/state/inventorymgr-deployment-verification/lock"
+        flock -n 9 || fail 'Another deployment verifier holds the Aspire lock'
+    fi
     mkdir -p "$WORK/evidence"
     STARTED=$(date -u '+%Y-%m-%d %H:%M:%S')
     record worker "$RUN" "$$"
@@ -491,10 +589,12 @@ worker() {
     trap 'exit 129' HUP
     source "$WORK/images.env"
     podman ps -a --format '{{.ID}} {{.Names}}' | sort > "$WORK/evidence/containers-before.txt"
-    remote_preflight
-    phase image-load 'Loading transferred images'
-    sha256sum -c "$WORK/images.sha256" > "$WORK/evidence/archive-checksum.txt"
-    bounded 600s podman load --input "$WORK/images.tar" > "$WORK/evidence/image-load.log" 2>&1
+    if (( LOCAL )); then local_preflight; else remote_preflight; fi
+    if (( ! LOCAL )); then
+        phase image-load 'Loading transferred images'
+        sha256sum -c "$WORK/images.sha256" > "$WORK/evidence/archive-checksum.txt"
+        bounded 600s podman load --input "$WORK/images.tar" > "$WORK/evidence/image-load.log" 2>&1
+    fi
     local tag id expected
     for tag in "$DB_TAG" "$BACKEND_TAG" "${COMPOSE_TAG:-}" "${QUADLET_TAG:-}"; do
         [[ -n $tag ]] || continue
@@ -525,6 +625,10 @@ controller_finish() {
         fi
         if (( remote_rc != 0 )); then printf 'Evidence retrieval failed; remote artifacts retained: %s:%s\n' "$TARGET" "$REMOTE" >&2; fi
     fi
+    if (( LOCAL )) && [[ -d $WORK/local/evidence ]]; then
+        mkdir -p "$WORK/aspire"; cp -r "$WORK/local/evidence/." "$WORK/aspire/"
+        [[ -e $WORK/local/ownership.tsv ]] || rm -rf -- "$WORK/local"
+    fi
     if (( rc == 0 )) && [[ -f $WORK/aspire/SUCCESS ]] && (( remote_rc == 0 )); then
         printf '%s\n' "$(date -u +%FT%TZ)" > "$WORK/SUCCESS"
     elif (( rc == 0 )); then rc=1; fi
@@ -542,25 +646,30 @@ controller_finish() {
 }
 
 source_checksums() {
-    git -C "$ROOT" ls-files -z --cached --others --exclude-standard -- backend-rust frontend postgres docker-compose.yml quadlet \
+    (cd "$ROOT" && git ls-files -z --cached --others --exclude-standard -- backend-rust frontend postgres docker-compose.yml quadlet) \
         | sort -zu | (cd "$ROOT" && xargs -0 sha256sum)
 }
 
 controller() {
     MODE=${1:-all}
     case $MODE in
-        --help|-h) printf 'Usage: %s [compose|quadlet|all]\nBuild on VM101; verify transferred images on tejas@192.168.0.21.\n' "$0"; return;;
+        --help|-h) printf 'Usage: %s [compose|quadlet|all|local]\nBuild on VM101; verify transferred images on tejas@192.168.0.21.\nlocal: build the database and backend images and verify the Compose stack on this machine'"'"'s Podman (no SSH, no frontend).\n' "$0"; return;;
         compose|quadlet|all) ;;
-        *) fail 'Usage: verify-deployment.sh [compose|quadlet|all]';;
+        local) LOCAL=1; MODE=compose;;
+        *) fail 'Usage: verify-deployment.sh [compose|quadlet|all|local]';;
     esac
     ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
     cd "$ROOT"
     local tool
-    for tool in podman ssh scp flock timeout git jq node openssl sha256sum tar; do need "$tool"; done
-    [[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]] || fail 'Rootless Podman required on VM101'
     mkdir -p "$ROOT/.audit"
-    exec 8> "$ROOT/.audit/deployment-verification.lock"
-    flock -n 8 || fail 'Another verifier holds the VM101 repository lock'
+    if (( LOCAL )); then
+        for tool in podman timeout git jq node openssl sha256sum; do need "$tool"; done
+    else
+        for tool in podman ssh scp flock timeout git jq node openssl sha256sum tar; do need "$tool"; done
+        [[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]] || fail 'Rootless Podman required on VM101'
+        exec 8> "$ROOT/.audit/deployment-verification.lock"
+        flock -n 8 || fail 'Another verifier holds the VM101 repository lock'
+    fi
     RUN=$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 4)
     WORK=$ROOT/.audit/deployment-$RUN
     mkdir "$WORK"
@@ -571,40 +680,55 @@ controller() {
     git rev-parse HEAD > "$WORK/revision.txt"
     git diff --quiet && printf 'false\n' > "$WORK/dirty.txt" || printf 'true\n' > "$WORK/dirty.txt"
     source_checksums > "$WORK/source-before.sha256"
-    phase preflight "Checking $TARGET before building"
-    bounded 60s "${SSH[@]}" "$TARGET" 'bash -s -- --preflight' < "$ROOT/tools/verify-deployment.sh"
+    if (( LOCAL )); then
+        phase preflight 'Checking the local machine before building'
+        local_preflight
+    else
+        phase preflight "Checking $TARGET before building"
+        bounded 60s "${SSH[@]}" "$TARGET" 'bash -s -- --preflight' < "$ROOT/tools/verify-deployment.sh"
+    fi
     BACKEND_TAG=localhost/inventorymgr-verify-backend:$RUN
     COMPOSE_TAG=; QUADLET_TAG=
     phase build 'Building backend runtime image'
-    bounded 1800s podman build --label "$RUN_LABEL=$RUN" -t "$BACKEND_TAG" "$ROOT/backend-rust" > "$WORK/backend-build.log" 2>&1
+    bounded 1800s podman build --label "$RUN_LABEL=$RUN" -t "$BACKEND_TAG" "$(native_path "$ROOT/backend-rust")" > "$WORK/backend-build.log" 2>&1
     BACKEND=$(image_id "$BACKEND_TAG")
     DB_TAG=localhost/inventorymgr-verify-postgres:$RUN
     phase build 'Building PostgreSQL runtime image'
-    bounded 1800s podman build --label "$RUN_LABEL=$RUN" -t "$DB_TAG" "$ROOT/postgres" > "$WORK/postgres-build.log" 2>&1
+    bounded 1800s podman build --label "$RUN_LABEL=$RUN" -t "$DB_TAG" "$(native_path "$ROOT/postgres")" > "$WORK/postgres-build.log" 2>&1
     DB_IMAGE=$(image_id "$DB_TAG")
     local tags=("$BACKEND_TAG" "$DB_TAG")
-    if [[ $MODE != quadlet ]]; then
+    if [[ $MODE != quadlet ]] && (( ! LOCAL )); then
         COMPOSE_TAG=localhost/inventorymgr-verify-compose:$RUN
         phase build 'Building Compose frontend runtime image'
-        bounded 1800s podman build --label "$RUN_LABEL=$RUN" -t "$COMPOSE_TAG" --build-arg INVENTORYMGR_API_URL=http://backend:8000 "$ROOT/frontend" > "$WORK/compose-frontend-build.log" 2>&1
+        bounded 1800s podman build --label "$RUN_LABEL=$RUN" -t "$COMPOSE_TAG" --build-arg INVENTORYMGR_API_URL=http://backend:8000 "$(native_path "$ROOT/frontend")" > "$WORK/compose-frontend-build.log" 2>&1
         COMPOSE_FRONTEND=$(image_id "$COMPOSE_TAG"); tags+=("$COMPOSE_TAG")
     fi
     if [[ $MODE != compose ]]; then
         QUADLET_TAG=localhost/inventorymgr-verify-quadlet:$RUN
         phase build 'Building Quadlet frontend runtime image'
-        bounded 1800s podman build --label "$RUN_LABEL=$RUN" -t "$QUADLET_TAG" --build-arg INVENTORYMGR_API_URL=http://inventorymgr-backend:8000 "$ROOT/frontend" > "$WORK/quadlet-frontend-build.log" 2>&1
+        bounded 1800s podman build --label "$RUN_LABEL=$RUN" -t "$QUADLET_TAG" --build-arg INVENTORYMGR_API_URL=http://inventorymgr-backend:8000 "$(native_path "$ROOT/frontend")" > "$WORK/quadlet-frontend-build.log" 2>&1
         QUADLET_FRONTEND=$(image_id "$QUADLET_TAG"); tags+=("$QUADLET_TAG")
     fi
     source_checksums > "$WORK/source-after.sha256"
     cmp -s "$WORK/source-before.sha256" "$WORK/source-after.sha256" || fail 'Source changed during image builds'
     grep -qx 'Image=localhost/inventorymgr-postgres:latest' "$ROOT/quadlet/inventorymgr-db.container" || fail 'Quadlet PostgreSQL image not found'
     cp "$ROOT/tools/verify-deployment.sh" "$WORK/stage/worker.sh"
-    node "$ROOT/tools/compose-to-json.mjs" "$ROOT/docker-compose.yml" > "$WORK/stage/docker-compose.json"
+    node "$(native_path "$ROOT/tools/compose-to-json.mjs")" "$(native_path "$ROOT/docker-compose.yml")" > "$WORK/stage/docker-compose.json"
     cp -r "$ROOT/quadlet" "$WORK/stage/quadlet"
+    # Per-run private CA and server certificate, never the operator's own; DB_CERT_DIR substitutes an existing set.
+    if [[ -n ${DB_CERT_DIR:-} ]]; then cp -r "$DB_CERT_DIR" "$WORK/stage/certs"; else bash "$ROOT/tools/gen-db-certs.sh" "$WORK/stage/certs" > /dev/null; fi
     for tool in BACKEND BACKEND_TAG COMPOSE_FRONTEND COMPOSE_TAG QUADLET_FRONTEND QUADLET_TAG DB_IMAGE DB_TAG; do
         printf '%s=%q\n' "$tool" "${!tool}" >> "$WORK/stage/images.env"
     done
     cp "$WORK/stage/images.env" "$WORK/image-identities.env"
+    if (( LOCAL )); then
+        # Images are already in the local store: run the worker in-process against a copy of the staged inputs.
+        phase deploy 'Verifying compose on the local Podman'
+        mkdir "$WORK/local" && cp -r "$WORK/stage/." "$WORK/local/"
+        ( worker "$RUN" compose "$WORK/local" ) > "$WORK/worker.log" 2>&1 || { local rc=$?; cat "$WORK/worker.log"; return "$rc"; }
+        cat "$WORK/worker.log"
+        return
+    fi
     phase transfer 'Exporting and transferring immutable image archive'
     bounded 600s podman save --multi-image-archive --format docker-archive --output "$WORK/images.tar" "${tags[@]}"
     local checksum remote_home

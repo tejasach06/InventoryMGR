@@ -2,3 +2,5 @@
 !Dockerfile
 !init
 !init/**
+!pg-tls-entrypoint.sh
+!pg_hba.conf

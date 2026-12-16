@@ -19,6 +19,9 @@ services:
       - backend_net
     volumes:
       - pgdata:/var/lib/postgresql/data
+    secrets:
+      - db_server_crt
+      - db_server_key
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-inventorymgr}"]
       interval: 5s
@@ -36,7 +39,7 @@ services:
       - "${BIND_ADDR:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
     environment:
       APP_ENV: ${APP_ENV:-production}
-      DATABASE_URL: postgresql://${APP_DB_USER:-inventorymgr_app}:${APP_DB_PASSWORD:-${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}}@db:5432/${POSTGRES_DB:-inventorymgr}
+      DATABASE_URL: postgresql://${APP_DB_USER:-inventorymgr_app}:${APP_DB_PASSWORD:-${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}}@db:5432/${POSTGRES_DB:-inventorymgr}?sslmode=verify-full&sslrootcert=/run/secrets/db_ca
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in .env (just env generates it)}
       BACKUP_DIR: /var/lib/inventorymgr/backups
@@ -48,6 +51,8 @@ services:
     volumes:
       # Keep ./backups mode 0700; archives contain full database contents.
       - ./backups:/var/lib/inventorymgr/backups:z
+    secrets:
+      - db_ca
     depends_on:
       db:
         condition: service_healthy
@@ -108,3 +113,10 @@ networks:
     internal: true
 volumes:
   pgdata:
+secrets:
+  db_ca:
+    file: ./certs/ca.crt
+  db_server_crt:
+    file: ./certs/server.crt
+  db_server_key:
+    file: ./certs/server.key

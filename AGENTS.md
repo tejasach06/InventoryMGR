@@ -5,7 +5,7 @@ connection — all data is user-entered or CSV-imported.
 
 ## Stack
 
-- **Backend**: Rust 1.98.1 + Axum 0.8 + SQLx 0.9 + PostgreSQL 17. The regression harness (`tools/parity/`) is also Rust.
+- **Backend**: Rust 1.98.1 + Axum 0.8 + SQLx 0.9 + PostgreSQL 18. The regression harness (`tools/parity/`) is also Rust.
 - **Frontend**: Next.js 16 (App Router) + React 19 + TanStack Query + Tailwind 4, pnpm 12.14.0 on Node.js 24 LTS.
 - **Deploy**: Podman rootless Compose (`docker-compose.yml`) or Quadlet units (`quadlet/`).
 
@@ -29,8 +29,8 @@ connection — all data is user-entered or CSV-imported.
 
 ```
 just setup          # install from frozen lockfiles; requires host Rust, Node, pnpm, OpenSSL, Podman
-just env            # generate .env from .env.example (JWT_SECRET, ENCRYPTION_KEY)
-just up-local       # requires native PostgreSQL 17 clients for backup and restore
+just env            # generate .env from .env.example (JWT_SECRET, ENCRYPTION_KEY) and certs/ (private CA + database certificate)
+just up-local       # requires native PostgreSQL 18 clients for backup and restore
 just api-dev        # cargo run on :8000
 just web-dev        # Next.js development server on :3000
 ```
@@ -57,7 +57,7 @@ just web-dev        # Next.js development server on :3000
    these with `git add -f <specific file>` — never `-f <directory>` (drags in
    `__pycache__`/build junk).
 4. **`docs/*` is ignored except an allowlist**: `RUNBOOK.md`, `API.md`,
-   `ALERTS.md`, `PODMAN_QUADLET.md`. A new doc file there needs `.gitignore`
+   `ALERTS.md`, `PODMAN_QUADLET.md`, plus `agents/` and `adr/`. A new doc file there needs `.gitignore`
    updated first, or belongs elsewhere.
 5. **CSV import is the sole VM importer.** Disks format:
    `name:size[:storage_name[:storage_type]]`. Proxmox identity match requires
@@ -74,7 +74,7 @@ just web-dev        # Next.js development server on :3000
    healthchecks target `127.0.0.1`. The backend Dockerfile builds with Rust
    and runs on Debian Trixie; the frontend builds Next.js standalone output
    with Node.js and runs it in a Node.js image; the PostgreSQL Dockerfile
-   builds `gosu` with Go and copies it into the PostgreSQL 17 Alpine image.
+   builds `gosu` with Go and copies it into the PostgreSQL 18 Alpine image.
    Keep build tools out of these final stages.
 
 ## Ponytail

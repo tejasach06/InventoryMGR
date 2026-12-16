@@ -30,6 +30,7 @@ env:
 	set -euo pipefail
 	mkdir -p backups
 	chmod 700 backups
+	bash tools/gen-db-certs.sh certs
 	if [ -f .env ]; then
 	    echo ".env exists, leaving it alone"
 	else
@@ -37,10 +38,12 @@ env:
 	    jwt_secret="$(openssl rand -hex 32)"
 	    encryption_key="$(openssl rand -base64 32)"
 	    postgres_password="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+	    certs_dir="$(pwd)/certs"
 	    sed \
 	        -e "s|^JWT_SECRET=.*|JWT_SECRET=${jwt_secret}|" \
 	        -e "s|^ENCRYPTION_KEY=.*|ENCRYPTION_KEY=${encryption_key}|" \
 	        -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${postgres_password}|" \
+	        -e "s|CERTS_DIR|${certs_dir// /%20}|g" \
 	        .env.example > .env
 	    echo "wrote .env with generated JWT_SECRET, ENCRYPTION_KEY and POSTGRES_PASSWORD"
 	fi
@@ -68,6 +71,16 @@ quadlet-secrets:
 		openssl rand -base64 32 | tr -d '\n' | podman secret create inventorymgr-encryption-key - >/dev/null
 		echo "created inventorymgr-encryption-key"
 	fi
+	bash tools/gen-db-certs.sh certs
+	for pair in inventorymgr-db-ca:ca.crt inventorymgr-db-server-crt:server.crt inventorymgr-db-server-key:server.key; do
+		name="${pair%%:*}"
+		if secret_exists "$name"; then
+			echo "$name exists — leaving it alone"
+		else
+			podman secret create "$name" "certs/${pair#*:}" >/dev/null
+			echo "created $name"
+		fi
+	done
 	pg_exists=0
 	dburl_exists=0
 	secret_exists inventorymgr-postgres-password && pg_exists=1 || true
@@ -77,7 +90,7 @@ quadlet-secrets:
 	elif [ "$pg_exists" -eq 0 ] && [ "$dburl_exists" -eq 0 ]; then
 		postgres_password="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 		printf '%s' "$postgres_password" | podman secret create inventorymgr-postgres-password - >/dev/null
-		printf 'postgresql://inventorymgr_app:%s@inventorymgr-db:5432/inventorymgr' "$postgres_password" | podman secret create inventorymgr-database-url - >/dev/null
+		printf 'postgresql://inventorymgr_app:%s@inventorymgr-db:5432/inventorymgr?sslmode=verify-full&sslrootcert=/run/secrets/db_ca' "$postgres_password" | podman secret create inventorymgr-database-url - >/dev/null
 		echo "created inventorymgr-postgres-password and inventorymgr-database-url"
 	else
 		echo "error: inventorymgr-postgres-password and inventorymgr-database-url must be created together" >&2
@@ -103,8 +116,8 @@ native-prereqs:
 	#!/usr/bin/env bash
 	set -euo pipefail
 	for tool in pg_dump pg_restore; do
-	    command -v "$tool" >/dev/null || { echo "Install PostgreSQL 17 clients for native backups, or use just up" >&2; exit 1; }
-	    "$tool" --version | grep -Eq ' \(PostgreSQL\) 17\.' || { echo "$tool must be PostgreSQL 17" >&2; exit 1; }
+	    command -v "$tool" >/dev/null || { echo "Install PostgreSQL 18 clients for native backups, or use just up" >&2; exit 1; }
+	    "$tool" --version | grep -Eq ' \(PostgreSQL\) 18\.' || { echo "$tool must be PostgreSQL 18" >&2; exit 1; }
 	done
 
 up-local: native-prereqs env db-up
@@ -155,6 +168,8 @@ verify:
 	export CARGO_TARGET_DIR="$repo_root/backend-rust/target"
 	cd backend-rust
 	cargo build --locked
+	# aws-lc-rs is the only TLS crypto provider; any output here means ring is back in the tree
+	if [ -n "$(cargo tree --locked --target all -i ring 2>/dev/null)" ]; then echo "ring is in the dependency tree" >&2; exit 1; fi
 	cargo test --locked -- --include-ignored --test-threads=1
 	cd ../frontend
 	pnpm run lint

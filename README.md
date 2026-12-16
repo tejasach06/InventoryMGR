@@ -50,15 +50,15 @@ Then open:
 
 ```
 just setup      # frozen frontend, parity harness, and Rust dependencies
-just env        # generate .env
-just up-local   # local backend and frontend (needs PostgreSQL 17 clients)
+just env        # generate .env and certs/ (private CA + database certificate)
+just up-local   # local backend and frontend (needs PostgreSQL 18 clients)
 just api-dev    # API on :8000
 just web-dev    # web app on :3000
 ```
 
 Toolchain: Rust 1.98.1, Node.js 24.22.3 LTS, pnpm 12.14.0, OpenSSL, Podman with
 Compose, and `just`. A system C linker (`cc`) is required for native Rust builds.
-`just up-local` also needs PostgreSQL 17 `pg_dump` and `pg_restore`; `just up`
+`just up-local` also needs PostgreSQL 18 `pg_dump` and `pg_restore`; `just up`
 builds containers that already include them. On Linux, install Playwright's
 Chromium system libraries before browser tests
 (`pnpm exec playwright install-deps chromium`). `just audit` needs
@@ -107,7 +107,7 @@ behaviour, see the
 
 | Layer | Tech |
 |---|---|
-| Backend | Rust, Axum 0.8, SQLx 0.9, PostgreSQL 17 |
+| Backend | Rust, Axum 0.8, SQLx 0.9, PostgreSQL 18 |
 | Frontend | Next.js 16, React 19, TanStack Query, Tailwind 4 |
 | Regression harness | Rust (`tools/parity/`), with frozen HTTP and migration baselines |
 | Deploy | Podman rootless Compose, or Quadlet units |

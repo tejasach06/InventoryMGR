@@ -73,3 +73,6 @@ pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::Error> {
     unlock?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tls_tests;
