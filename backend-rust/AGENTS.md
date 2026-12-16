@@ -24,6 +24,6 @@ Rust API in this directory.
 ## Container image
 
 `Dockerfile` builds the release binary with the pinned Rust image, then copies
-it into a Debian Trixie runtime with PostgreSQL 17 clients, curl, and
+it into a Debian Trixie runtime with PostgreSQL 18 clients, curl, and
 certificates. The runtime uses the unprivileged `appuser` account. Keep the
 compiler and Cargo out of the runtime stage.

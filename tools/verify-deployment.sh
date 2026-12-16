@@ -320,7 +320,7 @@ assert_runtime() {
     [[ $actual == "$MIGRATION_HEAD" ]] || fail "Unexpected migration ledger: $actual"
     for name in pg_dump pg_restore; do
         version=$(bounded 10s podman exec "$API" "$name" --version)
-        [[ $version == *'(PostgreSQL) 17.'* ]] || fail "Wrong PostgreSQL client version: $version"
+        [[ $version == *'(PostgreSQL) 18.'* ]] || fail "Wrong PostgreSQL client version: $version"
     done
     [[ $(bounded 10s podman exec "$API" id -u) == 1000 ]] || fail 'Backend is not UID 1000'
     [[ $(podman inspect "$WEB" --format '{{.Config.User}}') == 1000:1000 ]] || fail 'Frontend is not UID 1000'

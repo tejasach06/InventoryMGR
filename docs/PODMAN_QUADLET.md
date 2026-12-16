@@ -10,7 +10,7 @@ systemd-managed Podman containers (rootless). Unit files live in `quadlet/`.
 | `inventorymgr.network` | Podman network for frontend and backend. |
 | `inventorymgr-db.network` | Internal Podman network for backend and database (`Internal=true`). |
 | `inventorymgr-pgdata.volume` | Named volume for Postgres data. |
-| `inventorymgr-db.container` | `localhost/inventorymgr-postgres:latest` (official `postgres:17-alpine` with rebuilt `gosu`; see `postgres/Dockerfile`). |
+| `inventorymgr-db.container` | `localhost/inventorymgr-postgres:latest` (official `postgres:18-alpine` with rebuilt `gosu`; see `postgres/Dockerfile`). |
 | `inventorymgr-backend.container` | Rust backend; depends on `inventorymgr-db.service`. |
 | `inventorymgr-frontend.container` | Next.js frontend; depends on `inventorymgr-backend.service`. |
 
