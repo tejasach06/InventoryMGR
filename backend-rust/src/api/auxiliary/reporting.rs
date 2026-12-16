@@ -102,7 +102,7 @@ pub async fn dashboard(State(state): State<AppState>, _: Viewer) -> Result<Json<
     let duplicate_networks = duplicate_ip_networks();
     let alerts = [
         ("shutdown_stale", format!("v.status='powered_off' AND {since}<=now()-interval '90 days'"), format!("floor(extract(epoch FROM(now()-{since}))/86400)"), since.to_owned(),"NULL::text".to_owned()),
-        ("decommission_overdue", "v.decommission_date<=CURRENT_DATE AND v.status<>'decommissioned'".into(), "CURRENT_DATE-v.decommission_date".into(),"v.decommission_date".into(),"NULL::text".into()),
+        ("decommission_overdue", "v.decommission_date<=(now() AT TIME ZONE 'UTC')::date AND v.status<>'decommissioned'".into(), "(now() AT TIME ZONE 'UTC')::date-v.decommission_date".into(),"v.decommission_date".into(),"NULL::text".into()),
         ("missing_ip", "NOT EXISTS(SELECT 1 FROM vm_networks n WHERE n.vm_id=v.id)".into(),"0".into(),"v.name".into(),"NULL::text".into()),
         ("duplicate_ip", duplicate_ip_predicate(&duplicate_networks), "0".into(), "v.name".into(),
          format!("({duplicate_networks} ORDER BY n.sort_order,n.id LIMIT 1)")),
@@ -116,7 +116,7 @@ pub async fn dashboard(State(state): State<AppState>, _: Viewer) -> Result<Json<
 async fn notify_days(state: &AppState) -> Result<i32,ApiError> { Ok(setting(&state.pool,"decommission_notify_days","30").await?.parse().unwrap_or(30)) }
 pub async fn due(State(state): State<AppState>, user: Viewer) -> Result<Json<Value>,ApiError> {
     let days=notify_days(&state).await?;
-    let rows: Vec<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT jsonb_build_object('vm_id',v.id,'name',v.name,'decommission_date',v.decommission_date,'days_remaining',v.decommission_date-CURRENT_DATE,'unread',a.acked_date IS DISTINCT FROM v.decommission_date) FROM vms v LEFT JOIN decommission_acks a ON a.vm_id=v.id AND a.user_id=$1 WHERE v.decommission_date<=CURRENT_DATE+$2 AND v.status<>'decommissioned' AND {INVENTORY} ORDER BY v.decommission_date")))
+    let rows: Vec<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT jsonb_build_object('vm_id',v.id,'name',v.name,'decommission_date',v.decommission_date,'days_remaining',v.decommission_date-(now() AT TIME ZONE 'UTC')::date,'unread',a.acked_date IS DISTINCT FROM v.decommission_date) FROM vms v LEFT JOIN decommission_acks a ON a.vm_id=v.id AND a.user_id=$1 WHERE v.decommission_date<=(now() AT TIME ZONE 'UTC')::date+$2 AND v.status<>'decommissioned' AND {INVENTORY} ORDER BY v.decommission_date")))
         .bind(user.0.id).bind(days).fetch_all(&state.pool).await.map_err(db_error)?;
     Ok(Json(json!(rows)))
 }
@@ -125,7 +125,7 @@ pub struct Ack { vm_ids: Option<Vec<Uuid>> }
 pub async fn ack(State(state): State<AppState>, user: Viewer, _: Csrf, Json(payload): Json<Ack>) -> Result<Response,ApiError> {
     let days=notify_days(&state).await?;
     let mut tx=state.pool.begin().await.map_err(db_error)?;
-    let ids: Vec<(Uuid,chrono::NaiveDate)> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT id,decommission_date FROM vms v WHERE decommission_date<=CURRENT_DATE+$1 AND status<>'decommissioned' AND {INVENTORY} AND ($2::uuid[] IS NULL OR id=ANY($2))")))
+    let ids: Vec<(Uuid,chrono::NaiveDate)> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT id,decommission_date FROM vms v WHERE decommission_date<=(now() AT TIME ZONE 'UTC')::date+$1 AND status<>'decommissioned' AND {INVENTORY} AND ($2::uuid[] IS NULL OR id=ANY($2))")))
         .bind(days).bind(payload.vm_ids).fetch_all(&mut *tx).await.map_err(db_error)?;
     for (id,date) in ids { sqlx::query("INSERT INTO decommission_acks(id,user_id,vm_id,acked_date,created_at,updated_at) VALUES($1,$2,$3,$4,now(),now()) ON CONFLICT(user_id,vm_id) DO UPDATE SET acked_date=EXCLUDED.acked_date,updated_at=now()")
         .bind(Uuid::new_v4()).bind(user.0.id).bind(id).bind(date).execute(&mut *tx).await.map_err(db_error)?; }
