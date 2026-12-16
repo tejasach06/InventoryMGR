@@ -424,8 +424,8 @@ run_quadlet() {
     mkdir "$HOME/inventorymgr-backups"; BACKUP_OWNED=1
     BACKUP_ID=$(stat -c '%d:%i' "$HOME/inventorymgr-backups")
     record directory "$HOME/inventorymgr-backups" "$BACKUP_ID"
-    podman unshare chown 1000:1000 "$HOME/inventorymgr-backups"
-    bounded 30s podman run --rm --pull=never --network none --entrypoint /bin/sh \
+    # Backend unit runs with UserNS=keep-id:uid=1000,gid=1000, so the host-owned dir is writable as-is.
+    bounded 30s podman run --rm --pull=never --network none --userns keep-id:uid=1000,gid=1000 --entrypoint /bin/sh \
         -v "$HOME/inventorymgr-backups:/probe:Z" "$BACKEND_TAG" -c 'test "$(id -u)" = 1000 && touch /probe/.write-probe && rm /probe/.write-probe'
     for name in postgres backend frontend; do
         path=localhost/inventorymgr-$name:latest

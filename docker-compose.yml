@@ -30,7 +30,7 @@ services:
       resources:
         limits:
           cpus: "1.0"
-          memory: 512M
+          memory: 1G
   backend:
     # shortcut: pin registry image by @sha256: digest once published and verified
     image: ghcr.io/tejasach06/inventorymgr-backend:${IMAGE_TAG:-v0.1.0}

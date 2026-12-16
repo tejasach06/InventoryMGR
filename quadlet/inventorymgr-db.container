@@ -19,7 +19,7 @@ NoNewPrivileges=true
 [Service]
 Restart=always
 TimeoutStartSec=900
-MemoryMax=512M
+MemoryMax=1G
 CPUQuota=100%
 
 [Install]
