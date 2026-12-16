@@ -269,8 +269,10 @@ if (( REAL )); then
 else
   AUTH=(-e POSTGRES_HOST_AUTH_METHOD=trust -e APP_DB_PASSWORD=unused)  # no network, throwaway data: no credential
 fi
+# APP_DB_USER=bootstrap stops the image's init script creating inventorymgr_app,
+# which the restored dump creates itself.
 podman run -d --cidfile "${BACKUP_DIR}/target.cid" --network none "${AUTH[@]}" \
-  -e "POSTGRES_USER=$BOOTSTRAP" -e POSTGRES_DB=postgres \
+  -e "POSTGRES_USER=$BOOTSTRAP" -e POSTGRES_DB=postgres -e "APP_DB_USER=$BOOTSTRAP" \
   -v "${NEW_VOLUME}:/var/lib/postgresql/data" "$TARGET_IMAGE" >> "${BACKUP_DIR}/containers.log" 2>&1
 TARGET_CID=$(< "${BACKUP_DIR}/target.cid")
 wait_ready "$TARGET_CID" "$BOOTSTRAP" 2 || die "Isolated PG17 did not become ready."
@@ -283,10 +285,11 @@ while IFS= read -r database; do
   cmp -s "${BACKUP_DIR}/source.${database}.counts" "${BACKUP_DIR}/target.${database}.counts" || die "Table counts differ; refusing promotion."
 done < "${BACKUP_DIR}/source.databases"
 # Separate bootstrap identity avoids pg_dumpall's CREATE ROLE collision. Retain
-# its initdb-owned objects, but remove its password, login and elevated privileges.
+# its initdb-owned objects and remove its password and login. PostgreSQL requires
+# the bootstrap role to keep SUPERUSER, so it stays a login-less superuser.
 podman exec "$TARGET_CID" psql -X -U inventorymgr -d postgres -v ON_ERROR_STOP=1 \
-  -c "ALTER ROLE \"$BOOTSTRAP\" NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD NULL;" \
-  >> "${BACKUP_DIR}/restore.log" 2>&1
+  -c "ALTER ROLE \"$BOOTSTRAP\" NOLOGIN PASSWORD NULL;" \
+  >> "${BACKUP_DIR}/restore.log" 2>&1 || die "Could not lock the bootstrap role; see restore.log."
 TARGET_IMAGE_ID=$(podman inspect "$TARGET_CID" --format '{{.Image}}')
 remove_owned_containers || die "Could not remove owned migration containers before cutover."
 
