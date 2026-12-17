@@ -366,7 +366,7 @@ tls_connect() {
 }
 
 assert_db_tls() {
-    local out end ssl plain
+    local out end ssl plain non_tls13
     # The server never reports the negotiated group, so a handshake that offers only the hybrid group is the proof.
     # A freshly published port can accept TCP before the server answers, so retry the first handshake briefly.
     end=$((SECONDS + 60))
@@ -385,16 +385,17 @@ assert_db_tls() {
     # The backend pool opens its connections lazily, so give it time to show up in pg_stat_ssl.
     end=$((SECONDS + 60))
     while :; do
-        read -r ssl plain < <(bounded 10s podman exec "$DB" psql -U inventorymgr -d inventorymgr -Atqc \
-            "SELECT count(*) FILTER (WHERE s.ssl), count(*) FILTER (WHERE NOT s.ssl) FROM pg_stat_ssl s JOIN pg_stat_activity a USING (pid) WHERE a.usename = 'inventorymgr_app' AND a.client_addr IS NOT NULL" | tr '|' ' ')
+        read -r ssl plain non_tls13 < <(bounded 10s podman exec "$DB" psql -U inventorymgr -d inventorymgr -Atqc \
+            "SELECT count(*) FILTER (WHERE s.ssl), count(*) FILTER (WHERE NOT s.ssl), count(*) FILTER (WHERE s.ssl AND s.version IS DISTINCT FROM 'TLSv1.3') FROM pg_stat_ssl s JOIN pg_stat_activity a USING (pid) WHERE a.usename = 'inventorymgr_app' AND a.client_addr IS NOT NULL" | tr '|' ' ')
         (( ssl > 0 )) && break
         (( SECONDS < end )) || fail 'pg_stat_ssl shows no backend connection with ssl = true'
         sleep 2
     done
     (( plain == 0 )) || fail "pg_stat_ssl shows $plain backend connections without ssl"
+    (( non_tls13 == 0 )) || fail "pg_stat_ssl shows $non_tls13 backend connections not using TLSv1.3"
     # Maintenance inside the container uses the local socket, which stays open without TLS.
     bounded 60s podman exec "$DB" sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --schema-only -f /dev/null' || fail 'Local-socket pg_dump failed'
-    note "$CURRENT: db_tls=X25519MLKEM768,tls1.2_refused,plaintext_refused,backend_ssl=$ssl,socket_backup=ok"
+    note "$CURRENT: db_tls=X25519MLKEM768,tls1.2_refused,plaintext_refused,backend_ssl=$ssl,backend_tls=TLSv1.3,socket_backup=ok"
 }
 
 assert_runtime() {
