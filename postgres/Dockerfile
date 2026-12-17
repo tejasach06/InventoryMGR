@@ -6,7 +6,7 @@
 # CVE-2026-97049, CVE-2026-97053). libxml2 (>= 2.13.9-r5), OpenSSL runtime libraries and
 # busybox/busybox-binsh/ssl_client (>= 1.37.0-r32, CVE-2026-140044) are
 # floor-pinned for security fixes.
-FROM docker.io/library/golang:1.26.12-trixie@sha256:d4ca7b1da911392371dfaa6475e733b7a6426da36ab8d28ccc7b0899c8191cf9 AS gosu
+FROM docker.io/library/golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS gosu
 # tianon/gosu tag 1.20
 ARG GOSU_COMMIT=29b939aa5bd4dc588af765b8248f6e39150d2565
 WORKDIR /src
