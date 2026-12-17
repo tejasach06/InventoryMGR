@@ -167,8 +167,9 @@ web-test:
 e2e:
 	bash tools/run-rust-e2e.sh
 
-test-deploy:
-	bash tools/verify-deployment.sh local
+# mode: compose (default), quadlet (Linux user systemd) or all.
+test-deploy mode="compose":
+	bash tools/verify-deployment.sh local {{mode}}
 
 verify:
 	#!/usr/bin/env bash

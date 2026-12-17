@@ -92,6 +92,10 @@ local_preflight() {
     local tool
     for tool in podman curl jq openssl timeout sha256sum; do need "$tool"; done
     need_pqc_openssl
+    [[ $MODE == compose ]] && return
+    # Quadlet runs the checked-in units under the user's systemd, so it needs Linux with a user manager.
+    for tool in systemctl journalctl; do need "$tool"; done
+    systemctl --user show-environment >/dev/null || fail 'User systemd bus unavailable; Quadlet needs a Linux login session or lingering'
 }
 
 remote_preflight() {
@@ -661,10 +665,11 @@ source_checksums() {
 controller() {
     MODE=${1:-local}
     case $MODE in
-        --help|-h) printf 'Usage: %s [local]\nlocal (default): build the database and backend images and verify the Compose stack on this machine'"'"'s Podman (no SSH, no frontend).\n' "$0"; return;;
-        compose|quadlet|all) fail "The Aspire host is decommissioned, so '$MODE' no longer runs; use: verify-deployment.sh local";;
-        local) LOCAL=1; MODE=compose;;
-        *) fail 'Usage: verify-deployment.sh [local]';;
+        --help|-h) printf 'Usage: %s [local [compose|quadlet|all]]\nlocal (default): build the images and verify on this machine'"'"'s Podman (no SSH).\n  compose (default): the Compose stack, without the frontend.\n  quadlet: the checked-in Quadlet units under the user systemd (Linux only).\n  all: compose, then quadlet.\n' "$0"; return;;
+        compose|quadlet|all) fail "The Aspire host is decommissioned, so '$MODE' no longer runs; use: verify-deployment.sh local $MODE";;
+        local) LOCAL=1; MODE=${2:-compose}
+            [[ $MODE == compose || $MODE == quadlet || $MODE == all ]] || fail 'Usage: verify-deployment.sh local [compose|quadlet|all]';;
+        *) fail 'Usage: verify-deployment.sh [local [compose|quadlet|all]]';;
     esac
     ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
     cd "$ROOT"
@@ -733,9 +738,9 @@ controller() {
     cp "$WORK/stage/images.env" "$WORK/image-identities.env"
     if (( LOCAL )); then
         # Images are already in the local store: run the worker in-process against a copy of the staged inputs.
-        phase deploy 'Verifying compose on the local Podman'
+        phase deploy "Verifying $MODE on the local Podman"
         mkdir "$WORK/local" && cp -r "$WORK/stage/." "$WORK/local/"
-        ( worker "$RUN" compose "$WORK/local" ) > "$WORK/worker.log" 2>&1 || { local rc=$?; cat "$WORK/worker.log"; return "$rc"; }
+        ( worker "$RUN" "$MODE" "$WORK/local" ) > "$WORK/worker.log" 2>&1 || { local rc=$?; cat "$WORK/worker.log"; return "$rc"; }
         cat "$WORK/worker.log"
         return
     fi
