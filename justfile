@@ -1,5 +1,7 @@
 set dotenv-load := true
-export PATH := env("HOME") + "/.cargo/bin:" + env("HOME") + "/.local/bin:" + env("PATH")
+home := env("HOME", home_directory())
+path_sep := if os() == "windows" { ";" } else { ":" }
+export PATH := home + "/.cargo/bin" + path_sep + home + "/.local/bin" + path_sep + env("PATH")
 exe := if os() == "windows" { ".exe" } else { "" }
 
 setup:
@@ -192,6 +194,12 @@ verify:
 	mkdir -p "$evidence"
 	"$parity_bin" http --rust-binary "$rust_binary" --output "$evidence/http" --scratch-dir "$evidence/scratch"
 	"$parity_bin" migrations --rust-binary "$rust_binary" --output "$evidence/migrations"
+	if [ "{{os()}}" = windows ]; then
+	    echo "Windows portable checks passed, but the full gate is incomplete." >&2
+	    echo "Skipped Linux-only steps: restore-concurrency, e2e (via tools/run-rust-e2e.sh), test-deploy." >&2
+	    echo 'Run the full `just verify` gate on Linux before calling work done.' >&2
+	    exit 1
+	fi
 	"$parity_bin" restore-concurrency --rust-binary "$rust_binary" --output "$evidence/restore-concurrency"
 	bash tools/run-rust-e2e.sh
 	printf 'verified_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$evidence/SUCCESS"
