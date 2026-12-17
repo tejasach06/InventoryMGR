@@ -7,6 +7,7 @@ async function createVm(page: Page, name: string) {
   await page.getByLabel('Platform').selectOption('proxmox');
   await page.getByLabel('Cluster').fill('a11y-cluster');
   await page.locator('#status').selectOption('running');
+  await page.locator('#environment').selectOption('production');
   await page.getByLabel('CPU cores').fill('4');
   await page.getByLabel('Memory GB').fill('8');
   await page.locator('#criticality').selectOption('high');

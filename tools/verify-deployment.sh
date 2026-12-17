@@ -466,8 +466,10 @@ run_compose() {
         | .networks = {frontend_net: {labels: {"inventorymgr.verification.run": $r}}, backend_net: {internal: true, labels: {"inventorymgr.verification.run": $r}}, probe_net: {labels: {"inventorymgr.verification.run": $r}}}
     ' < "$WORK/docker-compose.json" > "$WORK/compose.yml"
     if (( LOCAL )); then
-        # No frontend image in local mode; keep-id user namespaces are rootless-only and the local machine may be rootful.
-        jq 'del(.services.frontend) | del(.services.backend.userns_mode)' \
+        # No frontend image in local mode; keep-id user namespaces are rootless-only, so drop userns_mode only when Podman is rootful.
+        local local_jq='del(.services.frontend)'
+        [[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]] || local_jq+=' | del(.services.backend.userns_mode)'
+        jq "$local_jq" \
             < "$WORK/compose.yml" > "$WORK/compose.local.yml" && mv "$WORK/compose.local.yml" "$WORK/compose.yml"
     fi
     mapfile -t SECRETS < "$WORK/credentials"
