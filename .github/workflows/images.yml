@@ -42,12 +42,18 @@ jobs:
           image="ghcr.io/${OWNER,,}/inventorymgr-${{ matrix.name }}"
           tags=("sha-${SHA::12}")
           if [ "$IS_TAG" = true ]; then tags+=("$REF_NAME"); else tags+=(latest); fi
+          # The runner shares VM101's Podman store: drop this job's tags and dangling build layers even on failure.
+          cleanup() {
+            podman logout ghcr.io >/dev/null 2>&1 || true
+            for t in "${tags[@]}"; do podman rmi "$image:$t" >/dev/null 2>&1 || true; done
+            podman image prune -f >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
 
           podman build --pull --no-cache -t "$image:${tags[0]}" \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=$SHA" \
             "${{ matrix.context }}"
-          trap 'podman logout ghcr.io >/dev/null 2>&1 || true' EXIT
           echo "$GH_TOKEN" | podman login ghcr.io -u "$GH_ACTOR" --password-stdin
           for t in "${tags[@]}"; do
             podman tag "$image:${tags[0]}" "$image:$t"
