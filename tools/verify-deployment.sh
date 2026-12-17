@@ -65,9 +65,6 @@ fixed_preflight() {
     for name in inventorymgr-jwt-secret inventorymgr-encryption-key inventorymgr-postgres-password inventorymgr-app-db-password inventorymgr-database-url inventorymgr-db-ca inventorymgr-db-server-crt inventorymgr-db-server-key; do
         ! podman secret exists "$name" || fail "Secret already exists: $name"
     done
-    for name in localhost/inventorymgr-postgres:latest localhost/inventorymgr-backend:latest localhost/inventorymgr-frontend:latest; do
-        ! podman image exists "$name" || fail "Image tag already exists: $name"
-    done
     [[ ! -e $HOME/inventorymgr-backups && ! -L $HOME/inventorymgr-backups ]] || fail 'Backup directory already exists'
     for name in inventorymgr-network inventorymgr-db-network inventorymgr-pgdata-volume inventorymgr-db inventorymgr-backend inventorymgr-frontend; do
         unit=$name.service
@@ -535,11 +532,9 @@ run_quadlet() {
     # Backend unit runs with UserNS=keep-id:uid=1000,gid=1000, so the host-owned dir is writable as-is.
     bounded 30s podman run --rm --pull=never --network none --userns keep-id:uid=1000,gid=1000 --entrypoint /bin/sh \
         -v "$HOME/inventorymgr-backups:/probe:Z" "$BACKEND_TAG" -c 'test "$(id -u)" = 1000 && touch /probe/.write-probe && rm /probe/.write-probe'
-    for name in postgres backend frontend; do
-        path=localhost/inventorymgr-$name:latest
-        ! podman image exists "$path" || fail "Image collision: $path"
-        id=$BACKEND; [[ $name != frontend ]] || id=$QUADLET_FRONTEND; [[ $name != postgres ]] || id=$DB_IMAGE
-        podman tag "$id" "$path"; OWNED_IMAGES+=("$path|$id"); record image "$path" "$id"
+    # The checked-in units pin release digests; run this build's images instead.
+    for name in db:$DB_TAG backend:$BACKEND_TAG frontend:$QUADLET_TAG; do
+        sed -i "s|^Image=.*|Image=${name#*:}|" "$WORK/quadlet/inventorymgr-${name%%:*}.container"
     done
     generator=$(command -v podman-system-generator || true)
     if [[ -z $generator ]]; then
@@ -721,12 +716,12 @@ controller() {
     if [[ $MODE != compose ]]; then
         QUADLET_TAG=localhost/inventorymgr-verify-quadlet:$RUN
         phase build 'Building Quadlet frontend runtime image'
-        bounded 1800s podman build --label "$RUN_LABEL=$RUN" -t "$QUADLET_TAG" --build-arg INVENTORYMGR_API_URL=http://inventorymgr-backend:8000 "$(native_path "$ROOT/frontend")" > "$WORK/quadlet-frontend-build.log" 2>&1
+        bounded 1800s podman build --label "$RUN_LABEL=$RUN" -t "$QUADLET_TAG" --build-arg INVENTORYMGR_API_URL=http://backend:8000 "$(native_path "$ROOT/frontend")" > "$WORK/quadlet-frontend-build.log" 2>&1
         QUADLET_FRONTEND=$(image_id "$QUADLET_TAG"); tags+=("$QUADLET_TAG")
     fi
     source_checksums > "$WORK/source-after.sha256"
     cmp -s "$WORK/source-before.sha256" "$WORK/source-after.sha256" || fail 'Source changed during image builds'
-    grep -qx 'Image=localhost/inventorymgr-postgres:latest' "$ROOT/quadlet/inventorymgr-db.container" || fail 'Quadlet PostgreSQL image not found'
+    for tool in db backend frontend; do grep -Eq '^Image=ghcr\.io/[^@]+@sha256:[0-9a-f]{64}$' "$ROOT/quadlet/inventorymgr-$tool.container" || fail "Quadlet $tool image is not pinned by digest"; done
     cp "$ROOT/tools/verify-deployment.sh" "$WORK/stage/worker.sh"
     node "$(native_path "$ROOT/tools/compose-to-json.mjs")" "$(native_path "$ROOT/docker-compose.yml")" > "$WORK/stage/docker-compose.json"
     cp -r "$ROOT/quadlet" "$WORK/stage/quadlet"

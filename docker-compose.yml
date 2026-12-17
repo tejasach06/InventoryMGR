@@ -4,8 +4,8 @@ x-podman:
   in_pod: false
 services:
   db:
-    # shortcut: pin registry image by @sha256: digest once published and verified
-    image: ghcr.io/tejasach06/inventorymgr-postgres:${IMAGE_TAG:-v0.1.0}
+    # Release digest (v0.2.0); `just up` overrides it with a local tag to build from source.
+    image: ${POSTGRES_IMAGE:-ghcr.io/tejasach06/inventorymgr-postgres:v0.2.0@sha256:10aa8e37865240cbe92cd45fbd1ec6b2eaace1504618afac0fbfaace63330acd}
     build:
       context: ./postgres
       dockerfile: Dockerfile
@@ -38,8 +38,7 @@ services:
           cpus: "1.0"
           memory: 1G
   backend:
-    # shortcut: pin registry image by @sha256: digest once published and verified
-    image: ghcr.io/tejasach06/inventorymgr-backend:${IMAGE_TAG:-v0.1.0}
+    image: ${BACKEND_IMAGE:-ghcr.io/tejasach06/inventorymgr-backend:v0.2.0@sha256:24005bba91d36f05467e621474ec95e8d9ace7844f074411f8f5e8d5ffd285ff}
     build:
       context: ./backend-rust
       dockerfile: Dockerfile
@@ -86,8 +85,7 @@ services:
         - action: rebuild
           path: backend-rust
   frontend:
-    # shortcut: pin registry image by @sha256: digest once published and verified
-    image: ghcr.io/tejasach06/inventorymgr-frontend:${IMAGE_TAG:-v0.1.0}
+    image: ${FRONTEND_IMAGE:-ghcr.io/tejasach06/inventorymgr-frontend:v0.2.0@sha256:ca4a5c5baeeb9fad61ccef79a6432b817f1827154e9d4ad96660d3ec5a08dec7}
     build:
       context: ./frontend
       dockerfile: Dockerfile

@@ -10,8 +10,8 @@ systemd-managed Podman containers (rootless). Unit files live in `quadlet/`.
 | `inventorymgr.network` | Podman network for frontend and backend. |
 | `inventorymgr-db.network` | Internal Podman network for backend and database (`Internal=true`). |
 | `inventorymgr-pgdata.volume` | Named volume for Postgres data. |
-| `inventorymgr-db.container` | `localhost/inventorymgr-postgres:latest` (official `postgres:18-alpine` with rebuilt `gosu`; see `postgres/Dockerfile`). |
-| `inventorymgr-backend.container` | Rust backend; depends on `inventorymgr-db.service`. |
+| `inventorymgr-db.container` | PostgreSQL 18 (official `postgres:18-alpine` with rebuilt `gosu`; see `postgres/Dockerfile`). |
+| `inventorymgr-backend.container` | Rust backend; depends on `inventorymgr-db.service`. Has the network alias `backend`, which the release frontend image calls. |
 | `inventorymgr-frontend.container` | Next.js frontend; depends on `inventorymgr-backend.service`. |
 
 The database consumes `inventorymgr-postgres-password` and `inventorymgr-app-db-password`
@@ -31,8 +31,14 @@ just quadlet-secrets    # creates inventorymgr-jwt-secret, -encryption-key, -pos
                          # -app-db-password, -db-ca, -db-server-crt, -db-server-key (certs/ from
                          # tools/gen-db-certs.sh),
                          # -database-url Podman secrets (idempotent)
-just build-prod          # builds postgres, backend, then frontend
 ```
+
+The units run the release images from GHCR, pinned by `@sha256:` digest (currently
+`v0.2.0`); systemd pulls them on first start. To upgrade, bump the three `Image=` digests.
+To run images built from source instead, run `just build-prod` and point each unit at its
+`localhost/inventorymgr-*:latest` tag with a drop-in (for example
+`~/.config/containers/systemd/inventorymgr-backend.container.d/local.conf` containing
+`[Container]` and `Image=localhost/inventorymgr-backend:latest`).
 
 Then copy `quadlet/*.container`, `*.network`, `*.volume` into
 `~/.config/containers/systemd/` (rootless) and:
