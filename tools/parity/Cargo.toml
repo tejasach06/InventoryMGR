@@ -21,5 +21,5 @@ url = "~2.5.8"
 zip = { version = "~9.0.5", default-features = false, features = ["deflate"] }
 quick-xml = "0.42"
 sha2 = "~0.10.9"
-hmac = "~0.12.1"
+hmac = "~0.13.0"
 base64 = "~0.22.1"
