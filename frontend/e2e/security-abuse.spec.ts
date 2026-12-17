@@ -113,6 +113,7 @@ test('5 stored markup renders as text', async ({ page }) => {
   await page.getByLabel('Platform').selectOption('proxmox');
   await page.getByLabel('Cluster').fill('security-fixture');
   await page.locator('#status').selectOption('running');
+  await page.locator('#environment').selectOption('production');
   await page.getByLabel('CPU cores').fill('4');
   await page.getByLabel('Memory GB').fill('8');
   await page.locator('#criticality').selectOption('high');
