@@ -1,13 +1,13 @@
 
 export type UserRole = 'admin' | 'editor' | 'viewer';
 export type Platform = 'proxmox' | 'vmware';
-export type VmStatus = 'running' | 'powered_off' | 'decommissioned' | 'unknown';
+type VmStatus = 'running' | 'powered_off' | 'decommissioned' | 'unknown';
 export type Criticality = 'low' | 'medium' | 'high' | 'critical';
-export type VmType = 'permanent' | 'temporary';
+type VmType = 'permanent' | 'temporary';
 export type Environment = 'production' | 'development' | 'testing' | 'uat' | 'dr' | 'staging' | 'sandbox';
 export type ImportAction = 'create' | 'update' | 'unchanged' | 'conflict' | 'invalid' | 'decommission';
 export type StorageVendor = 'synology' | 'netapp';
-export type OsFamily = 'linux' | 'windows';
+type OsFamily = 'linux' | 'windows';
 
 export interface DropdownOptions {
   cpu: string[];
@@ -129,9 +129,6 @@ export type VmPayload = Omit<Vm, 'id' | 'disks' | 'networks' | 'applications' | 
   network_precondition?: string;
 };
 
-export type VmCreate = VmPayload;
-export type VmUpdate = Partial<VmPayload>;
-
 export interface VmList {
   items: Vm[];
   total: number;
@@ -181,7 +178,7 @@ export interface DashboardStats {
   duplicate_ip: DashboardAlertVm[];
 }
 
-export interface ImportRowError {
+interface ImportRowError {
   field: string;
   message: string;
 }
@@ -226,7 +223,7 @@ export interface DueVm {
 }
 
 
-export interface DuplicateIpVm {
+interface DuplicateIpVm {
   vm_id: string;
   name: string;
 }
@@ -331,7 +328,7 @@ export type ArrayPayload = Partial<Omit<StorageArray, 'id' | 'used_pct' | 'over_
   vendor: StorageVendor;
 };
 
-export interface NodeIpAddress {
+interface NodeIpAddress {
   label: string;
   address: string;
 }

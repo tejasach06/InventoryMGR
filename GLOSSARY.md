@@ -30,3 +30,15 @@ _Avoid_: OS name, distro
 The family an OS distribution belongs to, ignoring version, edition and case: Ubuntu, Debian, RHEL, AlmaLinux, Rocky Linux, CentOS, Oracle Linux, SUSE, Fedora, Windows Server or Windows. Two more buckets catch the rest: Other for a recorded OS distribution that matches no family, and Undefined for a blank one. Every VM inventory entry is in exactly one bucket. The OS distribution filter selects by bucket, not by the raw text.
 
 _Avoid_: distro group, distribution family
+
+## Admin
+
+A user of InventoryMGR with the highest role. An Admin manages users and application settings through the app. The other roles are Editor, who can change inventory, and Viewer, who can only read it.
+
+_Avoid_: superuser (that is the database owner account), administrator when the person with host access is meant
+
+## Operator
+
+A person with shell access to the host that runs InventoryMGR. An Operator is not a user of the app and holds no role in it. An Operator can recover access when no Admin can sign in, by creating an Admin or resetting a user's password from the host.
+
+_Avoid_: admin, sysadmin

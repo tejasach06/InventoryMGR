@@ -19,7 +19,6 @@ const BOOLS: &[&str]=&["monitoring_enabled","ha_enabled","backup_enabled","pmp_e
 const DATES: &[&str]=&["last_patch_date","last_vuln_scan_date","decommission_date","last_verified_at"];
 const IP_ROLES: &[(&str,&str)]=&[("private_ip","private"),("public_ip","public"),("backup_ip","backup")];
 const SNAPSHOT: &str="SELECT to_jsonb(v) || jsonb_build_object('disks',COALESCE((SELECT jsonb_agg(to_jsonb(d) ORDER BY d.sort_order,d.id) FROM vm_disks d WHERE d.vm_id=v.id),'[]'::jsonb),'networks',COALESCE((SELECT jsonb_agg(to_jsonb(n) ORDER BY n.sort_order,n.id) FROM vm_networks n WHERE n.vm_id=v.id),'[]'::jsonb),'applications',COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.app_name) FROM vm_applications a WHERE a.vm_id=v.id),'[]'::jsonb),'ip_mappings',COALESCE((SELECT jsonb_agg(jsonb_build_object('public_ip',pub.ip_address,'private_ip',priv.ip_address) ORDER BY pub.ip_address ASC,priv.ip_address ASC,m.id ASC) FROM vm_ip_mappings m JOIN vm_networks pub ON pub.id=m.public_ip_id JOIN vm_networks priv ON priv.id=m.private_ip_id WHERE m.vm_id=v.id),'[]'::jsonb)) FROM vms v";
-const HEALTH: &str="UPDATE vms v SET health_score=CASE WHEN EXISTS(SELECT 1 FROM jsonb_array_elements_text(v.tags) t WHERE lower(btrim(t))='template') THEN 0 ELSE (CASE WHEN COALESCE(v.description,'')<>'' THEN 10 ELSE 0 END)+(CASE WHEN COALESCE(v.owner,'')<>'' OR COALESCE(v.business_owner,'')<>'' OR COALESCE(v.technical_owner,'')<>'' THEN 15 ELSE 0 END)+(CASE WHEN EXISTS(SELECT 1 FROM vm_applications a WHERE a.vm_id=v.id) THEN 20 ELSE 0 END)+(CASE WHEN EXISTS(SELECT 1 FROM vm_networks n WHERE n.vm_id=v.id) THEN 15 ELSE 0 END)+(CASE WHEN EXISTS(SELECT 1 FROM vm_disks d WHERE d.vm_id=v.id) THEN 15 ELSE 0 END)+(CASE WHEN v.monitoring_enabled THEN 10 ELSE 0 END)+(CASE WHEN v.decommission_date IS NOT NULL THEN 15 ELSE 0 END) END WHERE v.id=$1";
 
 fn text<'a>(value: &'a Value,key: &str) -> &'a str {value[key].as_str().unwrap_or("")}
 fn error(field: &str,message: impl Into<String>) -> Value {json!({"field":field,"message":message.into()})}
@@ -28,19 +27,35 @@ fn parse_date(value: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(value,"%Y-%m-%d").or_else(|_|NaiveDate::parse_from_str(value,"%Y%m%d")).or_else(|_|NaiveDate::parse_from_str(value,"%G-W%V-%u")).ok()
 }
 #[derive(Clone,Debug)]
-struct Disk { name:String,size:i64,storage_name:Option<String>,storage_type:Option<String> }
+struct Disk { name:String,size:i32,storage_name:Option<String>,storage_type:Option<String> }
 fn disks(raw: &Value,errors: &mut Vec<Value>) -> Vec<Disk> {
     let mut result=Vec::new();
     let mut seen=HashSet::new();
     for part in parts(text(raw,"disks")) {
         let fields:Vec<_>=part.split(':').map(str::trim).collect();
-        let size=fields.get(1).filter(|s|!s.is_empty() && s.bytes().all(|c|c.is_ascii_digit())).and_then(|s|s.parse::<i64>().ok());
-        if !(2..=4).contains(&fields.len()) || fields[0].is_empty() || size.is_none() {
+        let Some(raw_size)=fields.get(1).filter(|s|!s.is_empty() && s.bytes().all(|c|c.is_ascii_digit())) else {
             errors.push(error("disks","must be name:size[:storage_name[:storage_type]] separated by ;")); return Vec::new();
+        };
+        if !(2..=4).contains(&fields.len()) || fields[0].is_empty() {
+            errors.push(error("disks","must be name:size[:storage_name[:storage_type]] separated by ;")); return Vec::new();
+        }
+        let Ok(size)=raw_size.parse::<i32>() else {
+            errors.push(error("disks","disk size is outside the database integer range")); return Vec::new();
+        };
+        if fields[0].chars().count()>255 {
+            errors.push(error("disks","disk_name must be at most 255 characters")); return Vec::new();
         }
         if !seen.insert(fields[0].to_lowercase()) {continue;}
         let storage=|index: usize, key: &str| -> Option<String> { fields.get(index).copied().filter(|s: &&str| !s.is_empty()).map(str::to_owned).or_else(||{let s=text(raw,key); if s.is_empty(){None}else{Some(s.to_owned())}}) };
-        result.push(Disk{name:fields[0].into(),size:size.unwrap(),storage_name:storage(2,"storage_name"),storage_type:storage(3,"storage_type")});
+        let storage_name=storage(2,"storage_name");
+        let storage_type=storage(3,"storage_type");
+        if storage_name.as_deref().is_some_and(|s|s.chars().count()>255) {
+            errors.push(error("disks","storage_name must be at most 255 characters")); return Vec::new();
+        }
+        if storage_type.as_deref().is_some_and(|s|s.chars().count()>100) {
+            errors.push(error("disks","storage_type must be at most 100 characters")); return Vec::new();
+        }
+        result.push(Disk{name:fields[0].into(),size,storage_name,storage_type});
     }
     result
 }
@@ -49,6 +64,8 @@ fn applications(raw: &Value,errors: &mut Vec<Value>) -> Vec<(String,Option<Strin
     for part in parts(text(raw,"applications")) {
         let (name,owner)=part.split_once(':').unwrap_or((part,""));let name=name.trim();let owner=owner.trim();
         if name.is_empty(){errors.push(error("applications","must be name or name:owner entries separated by ;"));return Vec::new();}
+        if name.chars().count()>255{errors.push(error("applications","app_name must be at most 255 characters"));return Vec::new();}
+        if owner.chars().count()>255{errors.push(error("applications","app_owner must be at most 255 characters"));return Vec::new();}
         if seen.insert(name.to_lowercase()){result.push((name.into(),if owner.is_empty(){None}else{Some(owner.into())}));}
     }result
 }
@@ -58,6 +75,7 @@ fn ips(raw: &Value,key: &str,errors: &mut Vec<Value>) -> Vec<String> {
         let ip=part.split('/').next().unwrap_or("").trim();
         if ip.is_empty(){continue;}
         if ip.contains(':'){errors.push(error(key,"must be IP addresses separated by ;"));return Vec::new();}
+        if ip.chars().count()>50{errors.push(error(key,"IP address must be at most 50 characters"));return Vec::new();}
         result.push(ip.into());
     }
     result
@@ -127,35 +145,20 @@ fn validate_staged_status(rows:&[Value])->Result<(),ApiError>{
 }
 fn validate_staged_mappings(rows: &[Value]) -> Result<(), ApiError> {
     let mut total_batch_mappings = 0usize;
+    let stale = || ApiError::new(StatusCode::CONFLICT, "Import preview is stale or invalid: please preview again");
     for row in rows {
         let raw_val = text(&row["raw"], "ip_mappings");
         if raw_val.trim().is_empty() {
             continue;
         }
-        let raw_parts: Vec<&str> = parts(raw_val).collect();
-        if raw_parts.len() > MAX_MAPPINGS_PER_VM {
-            return Err(ApiError::new(StatusCode::CONFLICT, "Import preview is stale or invalid: please preview again"));
+        let mut errs = Vec::new();
+        parse_ip_mappings(&row["raw"], &mut errs);
+        if !errs.is_empty() {
+            return Err(stale());
         }
-        total_batch_mappings += raw_parts.len();
+        total_batch_mappings += parts(raw_val).count();
         if total_batch_mappings > MAX_CSV_BATCH_MAPPINGS {
-            return Err(ApiError::new(StatusCode::CONFLICT, "Import preview is stale or invalid: please preview again"));
-        }
-        for part in raw_parts {
-            let pieces: Vec<&str> = part.split('>').collect();
-            if pieces.len() != 2 {
-                return Err(ApiError::new(StatusCode::CONFLICT, "Import preview is stale or invalid: please preview again"));
-            }
-            let pub_part = pieces[0].trim();
-            let priv_part = pieces[1].trim();
-            if pub_part.is_empty() || priv_part.is_empty() || pub_part.contains(':') || priv_part.contains(':') {
-                return Err(ApiError::new(StatusCode::CONFLICT, "Import preview is stale or invalid: please preview again"));
-            }
-            if pub_part.chars().count() > MAX_ENDPOINT_LENGTH || priv_part.chars().count() > MAX_ENDPOINT_LENGTH {
-                return Err(ApiError::new(StatusCode::CONFLICT, "Import preview is stale or invalid: please preview again"));
-            }
-            if crate::core::ip_utils::parse_ipv4_endpoint(pub_part).is_err() || crate::core::ip_utils::parse_ipv4_endpoint(priv_part).is_err() {
-                return Err(ApiError::new(StatusCode::CONFLICT, "Import preview is stale or invalid: please preview again"));
-            }
+            return Err(stale());
         }
     }
     Ok(())
@@ -171,7 +174,7 @@ fn normalize(raw: &Value) -> (Option<Value>,Vec<Value>) {
         if value.is_empty(){continue;}
         if allowed.contains(&value.as_str()){normalized.insert(key.into(),json!(value));}else{errors.push(error(key,format!("must be one of {}",allowed.join(", "))));}
     }
-    for key in ["cpu_cores","memory_mb"]{let value=text(raw,key);if value.is_empty(){continue;}match value.parse::<i64>(){Ok(n) if n>=0=>{normalized.insert(key.into(),json!(n));},_=>errors.push(error(key,"must be an integer >= 0"))}}
+    for key in ["cpu_cores","memory_mb"]{let value=text(raw,key);if value.is_empty(){continue;}match value.parse::<i32>(){Ok(n) if n>=0=>{normalized.insert(key.into(),json!(n));},_=>errors.push(error(key,"must be an integer between 0 and 2147483647"))}}
     for key in BOOLS{let value=text(raw,key).to_lowercase();if value.is_empty(){continue;}match value.as_str(){"true"|"yes"|"1"=>{normalized.insert((*key).into(),json!(true));},"false"|"no"|"0"=>{normalized.insert((*key).into(),json!(false));},_=>errors.push(error(key,"must be one of true, false, yes, no, 1, 0"))}}
     for key in DATES{
         let value=text(raw,key);
@@ -179,23 +182,33 @@ fn normalize(raw: &Value) -> (Option<Value>,Vec<Value>) {
         if let Some(date)=parse_date(value){normalized.insert((*key).into(),json!(date.to_string()));}else{errors.push(error(key,"must be ISO date YYYY-MM-DD"));}
     }
     for key in COLUMNS {if ["name","platform","cluster","status","environment","criticality","os_family","vm_type","cpu_cores","memory_mb","tags","virtual_hosts"].contains(key) || BOOLS.contains(key)||DATES.contains(key){continue;}let value=text(raw,key);if !value.is_empty(){normalized.insert((*key).into(),json!(value));}}
+    const MAX_LEN: &[(&str, usize)] = &[
+        ("sr_id", 50), ("os_version", 100), ("backup_location", 500),
+        ("name", 255), ("external_id", 255), ("datacenter", 255), ("cluster", 255),
+        ("node", 255), ("os_distribution", 255), ("owner", 255),
+        ("business_owner", 255), ("technical_owner", 255),
+    ];
+    for &(key, max) in MAX_LEN {
+        if normalized.get(key).and_then(Value::as_str).is_some_and(|s| s.chars().count() > max) {
+            errors.push(error(key, format!("must be at most {max} characters")));
+        }
+    }
     let vh_raw=if !text(raw,"virtual_hosts").is_empty(){text(raw,"virtual_hosts")}else{text(raw,"fqdn")};
     if !vh_raw.trim().is_empty(){
         let trimmed=vh_raw.trim();
         let json_arr=if trimmed.starts_with('[')&&trimmed.ends_with(']'){serde_json::from_str::<Vec<Value>>(trimmed).ok()}else{None};
-        if let Some(arr)=json_arr{
-            if arr.len()>VIRTUAL_HOST_MAX_COUNT{errors.push(error("virtual_hosts",format!("must have at most {VIRTUAL_HOST_MAX_COUNT} entries")));}
-            else if arr.iter().any(|v|!v.is_string()){errors.push(error("virtual_hosts","every JSON entry must be a string"));}
-            else{
-                let mut out=Vec::new();let mut seen=HashSet::new();
-                for s in arr.iter().filter_map(Value::as_str){let t=s.trim();if !t.is_empty()&&seen.insert(t.to_lowercase()){out.push(t.to_string());}}
-                if out.iter().any(|s|s.chars().count()>VIRTUAL_HOST_MAX_LEN){errors.push(error("virtual_hosts",format!("each entry must be at most {VIRTUAL_HOST_MAX_LEN} characters")));}
-                else{normalized.insert("virtual_hosts".into(),json!(out));}
-            }
+        let candidates:Option<Vec<String>>=if let Some(arr)=json_arr{
+            if arr.len()>VIRTUAL_HOST_MAX_COUNT{errors.push(error("virtual_hosts",format!("must have at most {VIRTUAL_HOST_MAX_COUNT} entries")));None}
+            else if arr.iter().any(|v|!v.is_string()){errors.push(error("virtual_hosts","every JSON entry must be a string"));None}
+            else{Some(arr.iter().filter_map(Value::as_str).map(|s|s.trim().to_string()).filter(|s|!s.is_empty()).collect())}
         }else{
+            let mut list:Vec<String>=parts(trimmed).map(str::to_string).collect();
+            if list.is_empty(){list.push(trimmed.to_string());}
+            Some(list)
+        };
+        if let Some(items)=candidates{
             let mut out=Vec::new();let mut seen=HashSet::new();
-            for part in parts(trimmed){if seen.insert(part.to_lowercase()){out.push(part.to_string());}}
-            if out.is_empty(){out.push(trimmed.to_string());}
+            for item in items{if seen.insert(item.to_lowercase()){out.push(item);}}
             if out.len()>VIRTUAL_HOST_MAX_COUNT{errors.push(error("virtual_hosts",format!("must have at most {VIRTUAL_HOST_MAX_COUNT} entries")));}
             else if out.iter().any(|s|s.chars().count()>VIRTUAL_HOST_MAX_LEN){errors.push(error("virtual_hosts",format!("each entry must be at most {VIRTUAL_HOST_MAX_LEN} characters")));}
             else{normalized.insert("virtual_hosts".into(),json!(out));}
@@ -296,10 +309,10 @@ fn plan_networks_and_mappings(vm: Option<&Value>, raw: &Value) -> NetworkMapping
         }
     }
 
-    let mut effective_ip_to_networks: HashMap<String, Vec<&str>> = HashMap::new();
+    let mut effective_ip_to_networks: HashMap<String, Vec<(&str, ())>> = HashMap::new();
     for (ip, role) in &effective_networks {
         let norm = crate::core::ip_utils::normalize_ip(ip).to_string();
-        effective_ip_to_networks.entry(norm).or_default().push(role.as_str());
+        effective_ip_to_networks.entry(norm).or_default().push((role.as_str(), ()));
     }
 
     let mut new_mapping_pairs = Vec::new();
@@ -316,35 +329,9 @@ fn plan_networks_and_mappings(vm: Option<&Value>, raw: &Value) -> NetworkMapping
             let pub_norm = crate::core::ip_utils::normalize_ip(pub_raw).to_string();
             let priv_norm = crate::core::ip_utils::normalize_ip(priv_raw).to_string();
 
-            let pub_roles = effective_ip_to_networks.get(&pub_norm);
-            match pub_roles {
-                None => {
-                    mapping_errors.push(error("ip_mappings", format!("Address '{pub_raw}' does not match any network entry on this VM")));
-                }
-                Some(roles) => {
-                    let matching: Vec<_> = roles.iter().filter(|r| **r == "public").collect();
-                    if matching.is_empty() {
-                        let actual = roles[0];
-                        mapping_errors.push(error("ip_mappings", format!("Network entry '{pub_raw}' has role '{actual}', expected 'public'")));
-                    } else if matching.len() > 1 {
-                        mapping_errors.push(error("ip_mappings", format!("Ambiguous public address '{pub_raw}'; multiple matching network entries found")));
-                    }
-                }
-            }
-
-            let priv_roles = effective_ip_to_networks.get(&priv_norm);
-            match priv_roles {
-                None => {
-                    mapping_errors.push(error("ip_mappings", format!("Address '{priv_raw}' does not match any network entry on this VM")));
-                }
-                Some(roles) => {
-                    let matching: Vec<_> = roles.iter().filter(|r| **r == "private").collect();
-                    if matching.is_empty() {
-                        let actual = roles[0];
-                        mapping_errors.push(error("ip_mappings", format!("Network entry '{priv_raw}' has role '{actual}', expected 'private'")));
-                    } else if matching.len() > 1 {
-                        mapping_errors.push(error("ip_mappings", format!("Ambiguous private address '{priv_raw}'; multiple matching network entries found")));
-                    }
+            for (norm, raw, role) in [(&pub_norm, pub_raw, "public"), (&priv_norm, priv_raw, "private")] {
+                if let Err(msg) = crate::api::inventory::service::resolve_ip_role(&effective_ip_to_networks, norm, raw, role, "Address") {
+                    mapping_errors.push(error("ip_mappings", msg));
                 }
             }
 
@@ -441,7 +428,9 @@ pub async fn preview(State(state):State<AppState>,user:Editor,_:Csrf,mut multipa
     while let Some(mut field)=multipart.next_field().await.map_err(|e|ApiError::bad_request(e.to_string()))? {
         match field.name(){Some("full_inventory")=>{let flag=field.text().await.map_err(|e|ApiError::bad_request(e.to_string()))?;match flag.to_lowercase().as_str(){"true"|"1"|"yes"|"on"|"t"|"y"=>full_inventory=true,"false"|"0"|"no"|"off"|"f"|"n"=>full_inventory=false,_=>return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY,"full_inventory must be a boolean"))}},Some("file")=>{
             if !matches!(field.content_type(),Some("text/csv"|"application/csv"|"application/vnd.ms-excel")){return Err(ApiError::bad_request("CSV upload must use text/csv content type"));}
-            filename=field.file_name().filter(|s|!s.is_empty()).unwrap_or("upload.csv").into();let mut content=Vec::new();
+            filename=field.file_name().filter(|s|!s.is_empty()).unwrap_or("upload.csv").into();
+            if filename.chars().count()>255{return Err(ApiError::bad_request("CSV filename must be at most 255 characters"));}
+            let mut content=Vec::new();
             while let Some(chunk)=field.chunk().await.map_err(|e|ApiError::bad_request(e.to_string()))?{if content.len()+chunk.len()>5*1024*1024{return Err(ApiError::bad_request("CSV file exceeds 5 MiB"));}content.extend_from_slice(&chunk);}bytes=Some(content);
         },_=>{}}
     }
@@ -559,10 +548,6 @@ async fn insert_row(connection:&mut PgConnection,row:ImportRow<'_>)->Result<(),A
         .bind(Uuid::new_v4()).bind(row.batch).bind(row.number).bind(row.raw).bind(row.normalized).bind(row.action).bind(row.target).bind(row.errors).bind(row.warnings).bind(row.changes).execute(connection).await.map_err(db_error)?;Ok(())
 }
 
-fn python_value(value:&Value,in_list:bool)->Option<String>{match value{Value::Null=>None,Value::String(s)=>Some(if in_list{format!("'{}'",s.replace('\\',"\\\\").replace('\'',"\\'"))}else{s.clone()}),Value::Bool(b)=>Some(if *b{"True".into()}else{"False".into()}),Value::Array(items)=>Some(format!("[{}]",items.iter().map(|item|python_value(item,true).unwrap_or_else(||"None".into())).collect::<Vec<_>>().join(", "))),_=>Some(value.to_string())}}
-async fn audit(connection:&mut PgConnection,vm:Uuid,user:Uuid,field:&str,old:&Value,new:&Value)->Result<(),ApiError>{
-    sqlx::query("INSERT INTO audit_log(id,vm_id,user_id,field_name,old_value,new_value,changed_at) VALUES($1,$2,$3,$4,$5,$6,now())").bind(Uuid::new_v4()).bind(vm).bind(user).bind(field).bind(python_value(old,false)).bind(python_value(new,false)).execute(connection).await.map_err(db_error)?;Ok(())
-}
 fn mutation_error(error:sqlx::Error)->ApiError{if error.as_database_error().is_some_and(|e|e.is_unique_violation()){ApiError::new(StatusCode::CONFLICT,"VM identity already exists")}else{db_error(error)}}
 async fn write_vm(connection:&mut PgConnection,vm:Option<&Value>,normalized:&Value,user:Uuid)->Result<Uuid,ApiError>{
     if normalized.get("sr_id").and_then(Value::as_str).is_some_and(|s|s.chars().count()>50){return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY,"sr_id must have at most 50 characters"));}
@@ -570,7 +555,7 @@ async fn write_vm(connection:&mut PgConnection,vm:Option<&Value>,normalized:&Val
         let id=Uuid::parse_str(text(vm,"id")).map_err(|e|ApiError::internal(e.to_string()))?;
         let values=updates(normalized,vm);
         let fields:Vec<_>=values.as_object().unwrap().keys().filter(|key|COLUMNS.contains(&key.as_str())).collect();
-        for key in &fields{if vm[*key]!=values[*key]{audit(connection,id,user,key,&vm[*key],&values[*key]).await?;}}
+        for key in &fields{if vm[*key]!=values[*key]{crate::api::inventory::service::insert_audit_entry(connection,id,user,key,Some(&vm[*key]),Some(&values[*key])).await?;}}
         let mut assignments=fields.iter().map(|key|format!("{key}=(jsonb_populate_record(NULL::vms,$1)).{key}")).collect::<Vec<_>>();assignments.push("updated_by_id=$2".into());assignments.push("updated_at=now()".into());
         sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE vms SET {} WHERE id=$3",assignments.join(",")))).bind(values).bind(user).bind(id).execute(connection).await.map_err(mutation_error)?;
         Ok(id)
@@ -588,15 +573,14 @@ async fn attach_children(connection:&mut PgConnection,id:Uuid,raw:&Value,user:Uu
     let mut existing:HashSet<_>=vm["disks"].as_array().into_iter().flatten().map(|d|text(d,"disk_name").to_lowercase()).collect();
     let mut order=vm["disks"].as_array().map(Vec::len).unwrap_or(0) as i32;
     for disk in disks(raw,&mut Vec::new()){if !existing.insert(disk.name.to_lowercase()){continue;}
-        let size=i32::try_from(disk.size).map_err(|_|ApiError::new(StatusCode::UNPROCESSABLE_ENTITY,"disk size is outside the database integer range"))?;
-        sqlx::query("INSERT INTO vm_disks(id,vm_id,disk_name,size_gb,storage_name,storage_type,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(Uuid::new_v4()).bind(id).bind(disk.name).bind(size).bind(disk.storage_name).bind(disk.storage_type).bind(order).execute(&mut *connection).await.map_err(db_error)?;order+=1;
+        sqlx::query("INSERT INTO vm_disks(id,vm_id,disk_name,size_gb,storage_name,storage_type,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(Uuid::new_v4()).bind(id).bind(disk.name).bind(disk.size).bind(disk.storage_name).bind(disk.storage_type).bind(order).execute(&mut *connection).await.map_err(db_error)?;order+=1;
     }
     let mut order=vm["networks"].as_array().map(Vec::len).unwrap_or(0) as i32;
     let plan=plan_networks_and_mappings(Some(&vm),raw);
     for p in plan.ip_plans{for (network,address) in p.retargets{
         let net_id=Uuid::parse_str(text(&network,"id")).map_err(|e|ApiError::internal(e.to_string()))?;
         sqlx::query("UPDATE vm_networks SET ip_address=$2 WHERE id=$1").bind(net_id).bind(&address).execute(&mut *connection).await.map_err(db_error)?;
-        audit(connection,id,user,p.header,&network["ip_address"],&json!(address)).await?;
+        crate::api::inventory::service::insert_audit_entry(connection,id,user,p.header,Some(&network["ip_address"]),Some(&json!(address))).await?;
     }for address in p.inserts{
         sqlx::query("INSERT INTO vm_networks(id,vm_id,ip_address,role,sort_order) VALUES($1,$2,$3,$4::network_role,$5)").bind(Uuid::new_v4()).bind(id).bind(address).bind(p.role).bind(order).execute(&mut *connection).await.map_err(db_error)?;order+=1;
     }}
@@ -627,30 +611,10 @@ async fn attach_children(connection:&mut PgConnection,id:Uuid,raw:&Value,user:Uu
                 let pub_norm = crate::core::ip_utils::normalize_ip(&pub_ip).to_string();
                 let priv_norm = crate::core::ip_utils::normalize_ip(&priv_ip).to_string();
 
-                let pub_id = match ip_to_networks.get(&pub_norm) {
-                    None => return Err(ApiError::conflict(format!("Mapping endpoint '{pub_ip}' does not match any network entry on this VM"))),
-                    Some(entries) => {
-                        let matching: Vec<_> = entries.iter().filter(|(role, _)| *role == "public").collect();
-                        if matching.is_empty() {
-                            return Err(ApiError::conflict(format!("Network entry '{pub_ip}' has role '{}', expected 'public'", entries[0].0)));
-                        } else if matching.len() > 1 {
-                            return Err(ApiError::conflict(format!("Ambiguous public address '{pub_ip}'; multiple matching network entries found")));
-                        }
-                        matching[0].1
-                    }
-                };
-                let priv_id = match ip_to_networks.get(&priv_norm) {
-                    None => return Err(ApiError::conflict(format!("Mapping endpoint '{priv_ip}' does not match any network entry on this VM"))),
-                    Some(entries) => {
-                        let matching: Vec<_> = entries.iter().filter(|(role, _)| *role == "private").collect();
-                        if matching.is_empty() {
-                            return Err(ApiError::conflict(format!("Network entry '{priv_ip}' has role '{}', expected 'private'", entries[0].0)));
-                        } else if matching.len() > 1 {
-                            return Err(ApiError::conflict(format!("Ambiguous private address '{priv_ip}'; multiple matching network entries found")));
-                        }
-                        matching[0].1
-                    }
-                };
+                let pub_id = crate::api::inventory::service::resolve_ip_role(&ip_to_networks, &pub_norm, &pub_ip, "public", "Mapping endpoint")
+                    .map_err(ApiError::conflict)?;
+                let priv_id = crate::api::inventory::service::resolve_ip_role(&ip_to_networks, &priv_norm, &priv_ip, "private", "Mapping endpoint")
+                    .map_err(ApiError::conflict)?;
 
                 if seen.insert((pub_id, priv_id)) {
                     resolved_pairs.push((pub_id, priv_id));
@@ -725,7 +689,7 @@ pub async fn commit(State(state):State<AppState>,user:Editor,_:Csrf,Path(id):Pat
         }
         let outcome=commit_row(&mut tx,row,user.0.id).await;
         let vm=match outcome {Ok(id)=>id,Err(error) if matches!(error.status,StatusCode::CONFLICT|StatusCode::FORBIDDEN|StatusCode::NOT_FOUND)=>return Err(error),Err(error)=>return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY,format!("Row {} failed to import: {}",row["row_number"],error.message)))};
-        sqlx::query(HEALTH).bind(vm).execute(&mut *tx).await.map_err(db_error)?;
+        crate::api::inventory::service::health(&mut tx, vm).await?;
         let key=match action{"create"=>"created","decommission"=>"decommissioned",_=>"updated"};result[key]=json!(result[key].as_i64().unwrap()+1);
     }
     sqlx::query("UPDATE csv_import_batches SET status='committed',committed_at=now(),summary=summary||'{\"committed\":true}'::jsonb WHERE id=$1").bind(id).execute(&mut *tx).await.map_err(db_error)?;
@@ -1050,5 +1014,31 @@ mod tests{
         let plan_over = plan_networks_and_mappings(Some(&vm_many), &json!({"ip_mappings": add_10}));
         assert_eq!(plan_over.mapping_errors.len(), 1);
         assert!(plan_over.mapping_errors[0]["message"].as_str().unwrap().contains("cannot exceed 256 IP mapping pairs for this VM"));
+    }
+    #[test]
+    fn normalize_rejects_oversized_integers_and_column_lengths(){
+        let (n, e) = normalize(&json!({"name":"a","platform":"pve","cluster":"c","disks":"os:9999999999"}));
+        assert!(n.is_none());
+        assert!(e.iter().any(|err| err["field"] == "disks"));
+
+        let (n, e) = normalize(&json!({"name":"a","platform":"pve","cluster":"c","cpu_cores":"9999999999","memory_mb":"9999999999"}));
+        assert!(n.is_none());
+        assert!(e.iter().any(|err| err["field"] == "cpu_cores"));
+        assert!(e.iter().any(|err| err["field"] == "memory_mb"));
+
+        let (n, e) = normalize(&json!({
+            "name": "x".repeat(256),
+            "platform": "pve",
+            "cluster": "c",
+            "sr_id": "s".repeat(51),
+            "os_version": "v".repeat(101),
+            "backup_location": "b".repeat(501),
+            "disks": format!("{}:10:{}:{}", "d".repeat(256), "n".repeat(10), "t".repeat(10)),
+            "applications": "a".repeat(256),
+        }));
+        assert!(n.is_none());
+        for field in ["name", "sr_id", "os_version", "backup_location", "disks", "applications"] {
+            assert!(e.iter().any(|err| err["field"] == field), "expected error for {field}: {e:?}");
+        }
     }
 }

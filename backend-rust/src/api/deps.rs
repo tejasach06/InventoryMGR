@@ -8,7 +8,7 @@ use crate::{
 use axum::{
     body::HttpBody,
     extract::FromRequestParts,
-    http::{header, request::Parts, StatusCode},
+    http::{header, request::Parts, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -69,6 +69,25 @@ impl ApiError {
     pub fn internal_public(message: impl Into<String>) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, message)
     }
+}
+pub(crate) const ACCENTS: &[&str] = &["orange", "blue", "violet", "emerald", "rose", "amber"];
+pub(crate) fn db_error(e: sqlx::Error) -> ApiError {
+    ApiError::internal(e.to_string())
+}
+pub(crate) fn clear_auth_cookies(headers: &mut HeaderMap, settings: &Settings) -> Result<(), ApiError> {
+    let secure = if settings.secure_cookies { "; Secure" } else { "" };
+    for (cookie, path, samesite) in [
+        (settings.session_cookie_name.as_str(), "/", "Lax"),
+        (settings.csrf_cookie_name.as_str(), "/", "Lax"),
+        ("inventorymgr_refresh", "/api/auth/refresh", "Strict"),
+    ] {
+        let value = format!("{cookie}=; Path={path}; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite={samesite}{secure}");
+        headers.append(
+            header::SET_COOKIE,
+            HeaderValue::from_str(&value).map_err(|e| ApiError::internal(e.to_string()))?,
+        );
+    }
+    Ok(())
 }
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -286,105 +305,6 @@ impl<T: JsonSchema> axum::extract::FromRequest<AppState> for ValidatedJson<T> {
 impl JsonSchema for serde_json::Value {
     const FIELDS: &'static [(&'static str, bool, FieldKind)] = &[];
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::extract::FromRequest;
-    #[test]
-    fn core_errors_map_at_the_http_boundary() {
-        let invalid = ApiError::from(crate::core::error::Error::Invalid("bad input".into()));
-        assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(invalid.message, "bad input");
-        assert!(invalid.detail.is_none());
-
-        let internal = ApiError::from(crate::core::error::Error::Internal("database".into()));
-        assert_eq!(internal.status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert!(internal.message.starts_with("Internal server error (ref: "));
-        assert!(!internal.message.contains("database"));
-    }
-    async fn body_of(error: ApiError) -> (StatusCode, String) {
-        let response = error.into_response();
-        let status = response.status();
-        let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
-        (status, String::from_utf8(bytes.to_vec()).unwrap())
-    }
-    #[tokio::test]
-    async fn server_errors_hide_internal_text_but_client_errors_keep_theirs() {
-        let (status, body) = body_of(ApiError::internal("relation \"users\" does not exist; pg_dump: password=hunter2")).await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert!(body.contains("Internal server error (ref: "), "{body}");
-        assert!(!body.contains("relation") && !body.contains("pg_dump") && !body.contains("hunter2"), "{body}");
-        let (_, body) = body_of(ApiError::from(crate::core::error::Error::Internal("sqlx: connection refused".into()))).await;
-        assert!(!body.contains("sqlx"), "{body}");
-        let (_, body) = body_of(ApiError::internal_public("VM deletion failed")).await;
-        assert_eq!(body, r#"{"detail":"VM deletion failed"}"#);
-        let (status, body) = body_of(ApiError::conflict("Email already exists")).await;
-        assert_eq!((status, body.as_str()), (StatusCode::CONFLICT, r#"{"detail":"Email already exists"}"#));
-    }
-    #[test]
-    fn generation_invalidates_tokens_even_in_the_same_second() {
-        assert!(session_matches(Some("before"), Some("before"), 42, 42));
-        assert!(!session_matches(Some("before"), Some("after"), 42, 42));
-        assert!(session_matches(Some("after"), Some("after"), 42, 42));
-        assert!(!session_matches(None, Some("after"), 42, 42));
-        assert!(!session_matches(None, Some("after"), 41, 42));
-        assert!(session_matches(None, Some("after"), 43, 42));
-        assert!(session_matches(None, None, 42, 0));
-    }
-    #[tokio::test]
-    async fn setup_missing_fields_matches_source_errors() {
-        let state = AppState {
-            pool: sqlx::postgres::PgPoolOptions::new()
-                .connect_lazy("postgresql://localhost/unused")
-                .unwrap(),
-            settings: Arc::new({ std::env::set_var("APP_ENV", "test"); Settings::from_env() }),
-            database_access: Arc::new(tokio::sync::RwLock::new(())),
-        };
-        let req = axum::http::Request::builder()
-            .header("content-type", "application/json")
-            .body(axum::body::Body::from("{}"))
-            .unwrap();
-        let result =
-            ValidatedJson::<crate::schemas::auth::SetupAdminRequest>::from_request(req, &state)
-                .await;
-        let Err(error) = result else {
-            panic!("missing setup fields accepted")
-        };
-        assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(
-            error.detail,
-            Some(
-                json!([{"type":"missing","loc":["body","email"],"msg":"Field required","input":{}},{"type":"missing","loc":["body","password"],"msg":"Field required","input":{}}])
-            )
-        );
-    }
-    #[tokio::test]
-    async fn empty_json_body_matches_required_body_error() {
-        let state = AppState {
-            pool: sqlx::postgres::PgPoolOptions::new()
-                .connect_lazy("postgresql://localhost/unused")
-                .unwrap(),
-            settings: Arc::new({ std::env::set_var("APP_ENV", "test"); Settings::from_env() }),
-            database_access: Arc::new(tokio::sync::RwLock::new(())),
-        };
-        for content_type in [None, Some("application/json")] {
-            let mut request = axum::http::Request::builder();
-            if let Some(content_type) = content_type {
-                request = request.header("content-type", content_type);
-            }
-            let request = request.body(axum::body::Body::empty()).unwrap();
-            let result = ValidatedJson::<serde_json::Value>::from_request(request, &state).await;
-            let Err(error) = result else {
-                panic!("empty body accepted")
-            };
-            assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
-            assert_eq!(error.detail, Some(json!([
-                {"type":"missing","loc":["body"],"msg":"Field required","input":null}
-            ])));
-        }
-    }
-}
 pub fn validate_fields(
     value: &mut serde_json::Value,
     fields: &[(&str, bool, FieldKind)],
@@ -499,8 +419,7 @@ pub fn validate_fields(
                 ))
             }
             FieldKind::Accent
-                if !["orange", "blue", "violet", "emerald", "rose", "amber"]
-                    .contains(&input.as_str().unwrap_or("")) =>
+                if !ACCENTS.contains(&input.as_str().unwrap_or("")) =>
             {
                 Some((
                     "literal_error",
@@ -556,4 +475,128 @@ pub fn validate_fields(
         }
     }
     errors
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::extract::FromRequest;
+    #[test]
+    fn core_errors_map_at_the_http_boundary() {
+        let invalid = ApiError::from(crate::core::error::Error::Invalid("bad input".into()));
+        assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(invalid.message, "bad input");
+        assert!(invalid.detail.is_none());
+
+        let internal = ApiError::from(crate::core::error::Error::Internal("database".into()));
+        assert_eq!(internal.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(internal.message.starts_with("Internal server error (ref: "));
+        assert!(!internal.message.contains("database"));
+    }
+    async fn body_of(error: ApiError) -> (StatusCode, String) {
+        let response = error.into_response();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        (status, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+    #[tokio::test]
+    async fn server_errors_hide_internal_text_but_client_errors_keep_theirs() {
+        let (status, body) = body_of(ApiError::internal("relation \"users\" does not exist; pg_dump: password=hunter2")).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(body.contains("Internal server error (ref: "), "{body}");
+        assert!(!body.contains("relation") && !body.contains("pg_dump") && !body.contains("hunter2"), "{body}");
+        let (_, body) = body_of(ApiError::from(crate::core::error::Error::Internal("sqlx: connection refused".into()))).await;
+        assert!(!body.contains("sqlx"), "{body}");
+        let (_, body) = body_of(ApiError::internal_public("VM deletion failed")).await;
+        assert_eq!(body, r#"{"detail":"VM deletion failed"}"#);
+        let (status, body) = body_of(ApiError::conflict("Email already exists")).await;
+        assert_eq!((status, body.as_str()), (StatusCode::CONFLICT, r#"{"detail":"Email already exists"}"#));
+    }
+    #[test]
+    fn generation_invalidates_tokens_even_in_the_same_second() {
+        assert!(session_matches(Some("before"), Some("before"), 42, 42));
+        assert!(!session_matches(Some("before"), Some("after"), 42, 42));
+        assert!(session_matches(Some("after"), Some("after"), 42, 42));
+        assert!(!session_matches(None, Some("after"), 42, 42));
+        assert!(!session_matches(None, Some("after"), 41, 42));
+        assert!(session_matches(None, Some("after"), 43, 42));
+        assert!(session_matches(None, None, 42, 0));
+    }
+    #[tokio::test]
+    async fn setup_missing_fields_matches_source_errors() {
+        let state = AppState {
+            pool: sqlx::postgres::PgPoolOptions::new()
+                .connect_lazy("postgresql://localhost/unused")
+                .unwrap(),
+            settings: Arc::new({ std::env::set_var("APP_ENV", "test"); Settings::from_env() }),
+            database_access: Arc::new(tokio::sync::RwLock::new(())),
+        };
+        let req = axum::http::Request::builder()
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from("{}"))
+            .unwrap();
+        let result =
+            ValidatedJson::<crate::schemas::auth::SetupAdminRequest>::from_request(req, &state)
+                .await;
+        let Err(error) = result else {
+            panic!("missing setup fields accepted")
+        };
+        assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            error.detail,
+            Some(
+                json!([{"type":"missing","loc":["body","email"],"msg":"Field required","input":{}},{"type":"missing","loc":["body","password"],"msg":"Field required","input":{}}])
+            )
+        );
+    }
+    #[tokio::test]
+    async fn empty_json_body_matches_required_body_error() {
+        let state = AppState {
+            pool: sqlx::postgres::PgPoolOptions::new()
+                .connect_lazy("postgresql://localhost/unused")
+                .unwrap(),
+            settings: Arc::new({ std::env::set_var("APP_ENV", "test"); Settings::from_env() }),
+            database_access: Arc::new(tokio::sync::RwLock::new(())),
+        };
+        for content_type in [None, Some("application/json")] {
+            let mut request = axum::http::Request::builder();
+            if let Some(content_type) = content_type {
+                request = request.header("content-type", content_type);
+            }
+            let request = request.body(axum::body::Body::empty()).unwrap();
+            let result = ValidatedJson::<serde_json::Value>::from_request(request, &state).await;
+            let Err(error) = result else {
+                panic!("empty body accepted")
+            };
+            assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(error.detail, Some(json!([
+                {"type":"missing","loc":["body"],"msg":"Field required","input":null}
+            ])));
+        }
+    }
+    #[test]
+    fn clear_auth_cookies_emits_exact_set_cookie_headers() {
+        std::env::set_var("APP_ENV", "test");
+        let mut settings = Settings::from_env();
+        settings.session_cookie_name = "im_sess".into();
+        settings.csrf_cookie_name = "im_csrf".into();
+        for (secure_cookies, suffix) in [(false, ""), (true, "; Secure")] {
+            settings.secure_cookies = secure_cookies;
+            let mut headers = HeaderMap::new();
+            clear_auth_cookies(&mut headers, &settings).unwrap();
+            let values: Vec<&str> = headers
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .map(|v| v.to_str().unwrap())
+                .collect();
+            assert_eq!(
+                values,
+                vec![
+                    format!("im_sess=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax{suffix}"),
+                    format!("im_csrf=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax{suffix}"),
+                    format!("inventorymgr_refresh=; Path=/api/auth/refresh; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict{suffix}"),
+                ]
+            );
+        }
+    }
 }

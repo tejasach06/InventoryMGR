@@ -9,7 +9,7 @@ import { detailMessage } from '../api/core';
 import type { ClusterPayload, PhysicalCluster, PhysicalNode } from '../api/types';
 import {
   Alert, ConfirmDialog, FieldError, PageHeader, PageTransition, Skeleton, Spinner, RemoveButton, ProgressBar, cardClass, inputClass, labelClass,
-  tableClass, tableBodyClass, tableCellClass, monoClass, tableWrapClass,
+  tableClass, tableBodyClass, tableCellClass, tableHeadClass, tableRowClass, monoClass, tableWrapClass,
   dangerButtonClass, primaryButtonClass, secondaryButtonClass, sectionTitleClass,
 } from '../components/ui';
 import { cn } from '../lib/classNames';
@@ -167,7 +167,7 @@ function NodesArea({ cluster, canEdit }: { cluster: PhysicalCluster; canEdit: bo
         <div className={tableWrapClass}>
           <table className={tableClass}>
             <thead>
-              <tr className="text-left text-[0.7rem] font-semibold uppercase tracking-[0.08em] text-[var(--color-text-tertiary)]">
+              <tr className={tableHeadClass}>
                 <th className={tableCellClass}>Name</th><th className={tableCellClass}>IPs</th><th className={tableCellClass}>CPU model</th>
                 <th className={tableCellClass}>Cores/Threads</th><th className={tableCellClass}>RAM</th><th className={tableCellClass}>Storage (GB)</th>
                 <th className={tableCellClass}>Location</th><th className={tableCellClass} />
@@ -175,7 +175,7 @@ function NodesArea({ cluster, canEdit }: { cluster: PhysicalCluster; canEdit: bo
             </thead>
             <tbody className={tableBodyClass}>
               {cluster.nodes.map((n) => (
-                <tr key={n.id} className="transition-colors hover:bg-[var(--color-accent)]/5">
+                <tr key={n.id} className={tableRowClass}>
                   <td className={cn(tableCellClass, monoClass)}>{n.name}</td>
                   <td className={cn(tableCellClass, monoClass)}>
                     {n.ip_addresses.length === 0 ? '—' : n.ip_addresses.map((ip) => `${ip.label} ${ip.address}`).join(', ')}

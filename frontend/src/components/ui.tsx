@@ -98,7 +98,7 @@ export function Badge({
 }
 
 /* PageHeader */
-export interface PageHeaderProps {
+interface PageHeaderProps {
   title: string;
   context?: ReactNode;
   eyebrow?: ReactNode;
@@ -125,7 +125,17 @@ export function PageHeader({ title, context, eyebrow, description, breadcrumb, a
 }
 
 /* Alert */
-export function Alert({ children, tone = 'error' }: { children: ReactNode; tone?: 'error' | 'info' | 'success' }) {
+export function Alert({
+  children,
+  tone = 'error',
+  className,
+  ref,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement> & {
+  children: ReactNode;
+  tone?: 'error' | 'info' | 'success';
+  ref?: React.Ref<HTMLDivElement>;
+}) {
   const tones = {
     error: { bg: 'var(--color-criticality-critical-bg)', fg: 'var(--color-criticality-critical)', border: 'var(--color-criticality-critical)' },
     info: { bg: 'var(--color-environment-uat-bg)', fg: 'var(--color-environment-uat)', border: 'var(--color-environment-uat)' },
@@ -134,9 +144,11 @@ export function Alert({ children, tone = 'error' }: { children: ReactNode; tone?
   const t = tones[tone];
   return (
     <div
-      className="rounded-lg border p-4 text-sm"
+      ref={ref}
+      className={cn('rounded-lg border p-4 text-sm', className)}
       style={{ backgroundColor: t.bg, color: t.fg, borderColor: t.border } as React.CSSProperties}
       role="alert"
+      {...props}
     >
       {children}
     </div>
@@ -449,7 +461,7 @@ export function RemoveButton({ onClick, label, disabled = false }: { onClick: ()
   );
 }
 
-export function slugifyTitle(title: string): string {
+function slugifyTitle(title: string): string {
   return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 }
 
@@ -594,6 +606,20 @@ export function ProgressBar({ value, label, colorVar = 'var(--color-text-seconda
       style={{ backgroundColor: 'var(--color-surface-tertiary)', '--progress-color': colorVar } as React.CSSProperties}
     >
       <div className="h-2 rounded-full transition-all" style={{ width: `${pct}%`, backgroundColor: colorVar }} />
+    </div>
+  );
+}
+
+export function UsageBar({ pct, over, compact = false }: { pct: number | null; over: boolean; compact?: boolean }) {
+  const colorVar = over ? 'var(--color-criticality-critical)' : 'var(--color-text-secondary)';
+  return (
+    <div className={cn('flex items-center', compact ? 'gap-2' : 'gap-3')}>
+      <div className={compact ? 'w-24' : 'flex-1'}>
+        <ProgressBar value={pct ?? 0} label="Storage usage" colorVar={colorVar} />
+      </div>
+      <span className={cn(monoClass, 'tabular-nums', compact ? 'text-sm text-[var(--color-text-secondary)]' : 'w-14 text-right font-semibold')}>
+        {pct === null ? '—' : `${pct}%`}
+      </span>
     </div>
   );
 }

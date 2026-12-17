@@ -9,8 +9,8 @@ import { settings as settingsApi } from '../api/settings';
 import { detailMessage } from '../api/core';
 import type { ArrayPayload, StorageArray, StorageVolume } from '../api/types';
 import {
-  Alert, ConfirmDialog, PageHeader, PageTransition, Skeleton, Spinner, RemoveButton, ProgressBar, cardClass, inputClass,
-  tableClass, tableBodyClass, tableCellClass, monoClass,
+  Alert, ConfirmDialog, PageHeader, PageTransition, Skeleton, Spinner, RemoveButton, UsageBar, cardClass, inputClass,
+  tableClass, tableBodyClass, tableCellClass, tableHeadClass, tableRowClass, tableWrapClass, monoClass,
   dangerButtonClass, primaryButtonClass, secondaryButtonClass, sectionTitleClass,
 } from '../components/ui';
 import { cn } from '../lib/classNames';
@@ -69,25 +69,10 @@ function InlineAddForm({ fields, onSubmit, pending }: {
   );
 }
 
-function UsageBar({ pct, over }: { pct: number | null; over: boolean }) {
-  const colorVar = over ? 'var(--color-criticality-critical)' : 'var(--color-text-secondary)';
-  return (
-    <div className="flex items-center gap-3">
-      <div className="flex-1">
-        <ProgressBar value={pct ?? 0} label="Storage usage" colorVar={colorVar} />
-      </div>
-      <span className={cn(monoClass, 'w-14 text-right font-semibold tabular-nums')}>
-        {pct === null ? '—' : `${pct}%`}
-      </span>
-    </div>
-  );
-}
-
 function VolumePanel({ volume, clusters, canEdit }: { volume: StorageVolume; clusters: string[]; canEdit: boolean }) {
   const [showAddLun, setShowAddLun] = useState(false);
   const [showAddShare, setShowAddShare] = useState(false);
-  const [confirmLunId, setConfirmLunId] = useState<string | null>(null);
-  const [confirmShareId, setConfirmShareId] = useState<string | null>(null);
+  const [confirmTarget, setConfirmTarget] = useState<{ kind: 'lun' | 'share'; id: string } | null>(null);
   const qc = useQueryClient();
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['array', volume.array_id] });
@@ -105,7 +90,7 @@ function VolumePanel({ volume, clusters, canEdit }: { volume: StorageVolume; clu
   const delLun = useMutation({
     mutationFn: (id: string) => storageApi.deleteLun(volume.id, id),
     onSuccess: invalidate,
-    onSettled: () => setConfirmLunId(null),
+    onSettled: () => setConfirmTarget(null),
   });
   const addShare = useMutation({
     mutationFn: (v: Record<string, string>) => storageApi.addShare(volume.id, {
@@ -117,7 +102,7 @@ function VolumePanel({ volume, clusters, canEdit }: { volume: StorageVolume; clu
   const delShare = useMutation({
     mutationFn: (id: string) => storageApi.deleteShare(volume.id, id),
     onSuccess: invalidate,
-    onSettled: () => setConfirmShareId(null),
+    onSettled: () => setConfirmTarget(null),
   });
   const [confirmDelVolume, setConfirmDelVolume] = useState(false);
   const delVolume = useMutation({
@@ -141,24 +126,18 @@ function VolumePanel({ volume, clusters, canEdit }: { volume: StorageVolume; clu
         onConfirm={() => delVolume.mutate()}
         onCancel={() => setConfirmDelVolume(false)} />
       <ConfirmDialog
-        open={confirmLunId !== null}
-        title="Remove LUN"
+        open={confirmTarget !== null}
+        title={confirmTarget?.kind === 'share' ? 'Remove share' : 'Remove LUN'}
         body="This removes the record from the inventory. Audit history is retained."
         confirmLabel="Remove"
         tone="danger"
-        pending={delLun.isPending}
-        onConfirm={() => confirmLunId && delLun.mutate(confirmLunId)}
-        onCancel={() => setConfirmLunId(null)}
-      />
-      <ConfirmDialog
-        open={confirmShareId !== null}
-        title="Remove share"
-        body="This removes the record from the inventory. Audit history is retained."
-        confirmLabel="Remove"
-        tone="danger"
-        pending={delShare.isPending}
-        onConfirm={() => confirmShareId && delShare.mutate(confirmShareId)}
-        onCancel={() => setConfirmShareId(null)}
+        pending={confirmTarget?.kind === 'share' ? delShare.isPending : delLun.isPending}
+        onConfirm={() => {
+          if (!confirmTarget) return;
+          if (confirmTarget.kind === 'lun') delLun.mutate(confirmTarget.id);
+          else delShare.mutate(confirmTarget.id);
+        }}
+        onCancel={() => setConfirmTarget(null)}
       />
       <div className="mt-3">
         <UsageBar pct={volume.used_pct} over={volume.over_threshold} />
@@ -176,22 +155,22 @@ function VolumePanel({ volume, clusters, canEdit }: { volume: StorageVolume; clu
         </div>
         {delLun.isError && <Alert>{detailMessage(delLun.error)}</Alert>}
         {volume.luns.length === 0 ? <p className="mt-1 text-sm text-[var(--color-text-tertiary)]">No LUNs.</p> : (
-          <div className="mt-1 overflow-x-auto rounded-lg border border-[var(--color-border)]">
+          <div className={cn('mt-1', tableWrapClass)}>
             <table className={tableClass}>
               <thead>
-                <tr className="text-left text-[0.7rem] font-semibold uppercase tracking-[0.08em] text-[var(--color-text-tertiary)]">
+                <tr className={tableHeadClass}>
                   <th className={tableCellClass}>Name</th><th className={tableCellClass}>Size (GB)</th><th className={tableCellClass}>Cluster</th><th className={tableCellClass}>Target IQN</th><th className={tableCellClass}>Status</th><th className={tableCellClass} />
                 </tr>
               </thead>
               <tbody className={tableBodyClass}>
                 {volume.luns.map((l) => (
-                  <tr key={l.id} className="transition-colors hover:bg-[var(--color-accent)]/5">
+                  <tr key={l.id} className={tableRowClass}>
                     <td className={cn(tableCellClass, monoClass)}>{l.name}</td>
                     <td className={cn(tableCellClass, monoClass, 'tabular-nums')}>{l.size_gb}</td>
                     <td className={tableCellClass}>{l.cluster ?? '—'}</td>
                     <td className={cn(tableCellClass, monoClass)}>{l.target_iqn ?? '—'}</td>
                     <td className={tableCellClass}>{l.status ?? '—'}</td>
-                    <td className={tableCellClass}>{canEdit && <RemoveButton onClick={() => setConfirmLunId(l.id)} label={`Remove LUN ${l.name}`} disabled={delLun.isPending && confirmLunId === l.id} />}</td>
+                    <td className={tableCellClass}>{canEdit && <RemoveButton onClick={() => setConfirmTarget({ kind: 'lun', id: l.id })} label={`Remove LUN ${l.name}`} disabled={delLun.isPending && confirmTarget?.kind === 'lun' && confirmTarget.id === l.id} />}</td>
                   </tr>
                 ))}
               </tbody>
@@ -221,20 +200,20 @@ function VolumePanel({ volume, clusters, canEdit }: { volume: StorageVolume; clu
         </div>
         {delShare.isError && <Alert>{detailMessage(delShare.error)}</Alert>}
         {volume.shares.length === 0 ? <p className="mt-1 text-sm text-[var(--color-text-tertiary)]">No shares.</p> : (
-          <div className="mt-1 overflow-x-auto rounded-lg border border-[var(--color-border)]">
+          <div className={cn('mt-1', tableWrapClass)}>
             <table className={tableClass}>
               <thead>
-                <tr className="text-left text-[0.7rem] font-semibold uppercase tracking-[0.08em] text-[var(--color-text-tertiary)]">
+                <tr className={tableHeadClass}>
                   <th className={tableCellClass}>Export path</th><th className={tableCellClass}>Used (GB)</th><th className={tableCellClass}>Allowed clients</th><th className={tableCellClass} />
                 </tr>
               </thead>
               <tbody className={tableBodyClass}>
                 {volume.shares.map((s) => (
-                  <tr key={s.id} className="transition-colors hover:bg-[var(--color-accent)]/5">
+                  <tr key={s.id} className={tableRowClass}>
                     <td className={cn(tableCellClass, monoClass)}>{s.export_path}</td>
                     <td className={cn(tableCellClass, monoClass, 'tabular-nums')}>{s.used_gb ?? '—'}</td>
                     <td className={tableCellClass}>{s.allowed_clients ?? '—'}</td>
-                    <td className={tableCellClass}>{canEdit && <RemoveButton onClick={() => setConfirmShareId(s.id)} label={`Remove share ${s.export_path}`} disabled={delShare.isPending && confirmShareId === s.id} />}</td>
+                    <td className={tableCellClass}>{canEdit && <RemoveButton onClick={() => setConfirmTarget({ kind: 'share', id: s.id })} label={`Remove share ${s.export_path}`} disabled={delShare.isPending && confirmTarget?.kind === 'share' && confirmTarget.id === s.id} />}</td>
                   </tr>
                 ))}
               </tbody>
@@ -303,7 +282,7 @@ export function StorageDetailPage() {
   const canDelete = canDeleteInfrastructure(user.role);
 
   const arrayQ = useQuery({ queryKey: ['array', id], queryFn: () => storageApi.getArray(id) });
-  const optionsQ = useQuery({ queryKey: ['dropdown-options'], queryFn: () => settingsApi.getDropdownOptions() });
+  const optionsQ = useQuery({ queryKey: ['settings', 'options'], queryFn: () => settingsApi.getDropdownOptions() });
   const array = arrayQ.data;
   const clusters = optionsQ.data?.cluster ?? [];
 

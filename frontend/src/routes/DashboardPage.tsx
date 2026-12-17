@@ -7,7 +7,7 @@ import { dashboard as dashboardApi } from '../api/dashboard';
 import { storage as storageApi } from '../api/storage';
 import { detailMessage } from '../api/core';
 import type { DashboardAlertVm } from '../api/types';
-import { PageHeader, PageTransition, ProgressBar, Skeleton, cardClass, monoClass, primaryButtonClass, secondaryButtonClass, statTileClass } from '../components/ui';
+import { Alert, PageHeader, PageTransition, ProgressBar, Skeleton, cardClass, monoClass, primaryButtonClass, secondaryButtonClass, statTileClass } from '../components/ui';
 import { cn } from '../lib/classNames';
 
 function fmtInt(n: number): string {
@@ -379,7 +379,7 @@ export function DashboardPage() {
             </div>
           </div>
           {statsQ.isError ? (
-            <div role="alert" className="mb-4 flex items-center justify-between rounded-xl border border-[var(--color-criticality-critical)]/30 bg-[var(--color-criticality-critical-bg)] p-4 text-sm text-[var(--color-criticality-critical)]">
+            <Alert tone="error" className="mb-4 flex items-center justify-between">
               <span>Failed to refresh metrics: {detailMessage(statsQ.error)}</span>
               <button
                 type="button"
@@ -388,7 +388,7 @@ export function DashboardPage() {
               >
                 Retry
               </button>
-            </div>
+            </Alert>
           ) : null}
 
           {/* Stats failed: show no zeros as if they were data. The banner and Retry above carry the state. */}

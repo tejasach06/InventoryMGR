@@ -150,8 +150,6 @@ export function emptyVmFormValues(): VmFormValues {
   };
 }
 
-export const createDefaultVmFormValues = emptyVmFormValues;
-
 export function vmToFormValues(vm: Vm): VmFormValues {
   return {
     name: vm.name,

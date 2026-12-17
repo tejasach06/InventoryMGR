@@ -1,5 +1,5 @@
 use crate::{
-    api::deps::{ApiError, AppState, AuthUser, Csrf},
+    api::deps::{ApiError, AppState, AuthUser, Csrf, ACCENTS},
     models::user::User,
 };
 use axum::{
@@ -10,7 +10,6 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
-const ACCENTS: &[&str] = &["orange", "blue", "violet", "emerald", "rose", "amber"];
 const COLUMNS: &[(&str, bool, i64)] = &[
     ("name", true, 0),
     ("platform", true, 1),
@@ -41,6 +40,14 @@ const COLUMNS: &[(&str, bool, i64)] = &[
 ];
 // The list page splits the legacy `resources` column into these two keys.
 const SPLIT_RESOURCE_KEYS: [&str; 2] = ["cpu_cores", "memory_mb"];
+const ALLOWED_PAGES: &[&str] = &["inventory", "inventory-list"];
+fn validate_page(page: &str) -> Result<(), ApiError> {
+    if ALLOWED_PAGES.contains(&page) {
+        Ok(())
+    } else {
+        Err(ApiError::invalid("Unknown preferences page"))
+    }
+}
 fn is_known_key(key: &str) -> bool {
     COLUMNS.iter().any(|(k, _, _)| *k == key)
         || SPLIT_RESOURCE_KEYS.contains(&key)
@@ -92,6 +99,7 @@ async fn columns(
     Path(page): Path<String>,
     AuthUser(u): AuthUser,
 ) -> Result<Json<Columns>, ApiError> {
+    validate_page(&page)?;
     let saved = u
         .preferences
         .get(format!("columns_{page}"))
@@ -145,6 +153,7 @@ async fn set_columns(
     Path(page): Path<String>,
     crate::api::deps::ValidatedJson(p): crate::api::deps::ValidatedJson<Columns>,
 ) -> Result<Json<Columns>, ApiError> {
+    validate_page(&page)?;
     let mut seen = HashSet::new();
     for c in &p.columns {
         if !is_known_key(&c.key) {
@@ -187,7 +196,7 @@ impl crate::api::deps::JsonSchema for Columns {
 }
 #[cfg(test)]
 mod tests {
-    use super::is_known_key;
+    use super::{is_known_key, validate_page};
     #[test]
     fn accepts_split_resource_keys_and_still_rejects_unknown() {
         for k in ["cpu_cores", "memory_mb", "resources", "fqdn", "name"] {
@@ -195,6 +204,15 @@ mod tests {
         }
         for k in ["", "__proto__", "disks", "cpu"] {
             assert!(!is_known_key(k), "{k}");
+        }
+    }
+    #[test]
+    fn preferences_page_allowlist_accepts_known_and_rejects_unknown() {
+        for p in ["inventory", "inventory-list"] {
+            assert!(validate_page(p).is_ok(), "{p}");
+        }
+        for p in ["", "vms", "../admin", "arbitrary_page"] {
+            assert!(validate_page(p).is_err(), "{p}");
         }
     }
 }

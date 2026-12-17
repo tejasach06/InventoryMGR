@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { useRouter, useSearchParams, type ReadonlyURLSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { settings as settingsApi } from '../api/settings';
 import { detailMessage } from '../api/core';
@@ -158,16 +158,18 @@ function NotificationsPanel() {
 const SETTINGS_TABS = ['appearance', 'users', 'notifications', 'ldap', 'backups'] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number];
 
+const SETTINGS_TAB_LABELS: Record<SettingsTab, string> = {
+  appearance: 'Appearance',
+  users: 'Users',
+  notifications: 'Notifications',
+  ldap: 'LDAP',
+  backups: 'Backups',
+};
+
 export function SettingsPage() {
   const user = useCurrentUser();
-  let searchParams: ReadonlyURLSearchParams | null = null;
-  let router: { replace: (url: string) => void } | null = null;
-  try {
-    searchParams = useSearchParams();
-  } catch {}
-  try {
-    router = useRouter();
-  } catch {}
+  const searchParams = useSearchParams();
+  const router = useRouter();
 
   const paramTab = searchParams?.get('tab');
   const initialTab: SettingsTab =
@@ -186,16 +188,14 @@ export function SettingsPage() {
 
   const selectTab = (tab: SettingsTab) => {
     setActiveTabState(tab);
-    if (router && searchParams) {
-      const nextParams = new URLSearchParams(searchParams.toString());
-      if (tab === 'appearance') {
-        nextParams.delete('tab');
-      } else {
-        nextParams.set('tab', tab);
-      }
-      const qs = nextParams.toString();
-      router.replace(qs ? `/settings?${qs}` : '/settings');
+    const nextParams = new URLSearchParams(searchParams.toString());
+    if (tab === 'appearance') {
+      nextParams.delete('tab');
+    } else {
+      nextParams.set('tab', tab);
     }
+    const qs = nextParams.toString();
+    router.replace(qs ? `/settings?${qs}` : '/settings');
   };
   return (
     <PageTransition>
@@ -207,90 +207,25 @@ export function SettingsPage() {
             role="tablist"
             aria-label="Settings categories"
           >
-            <button
-              type="button"
-              role="tab"
-              id="tab-appearance"
-              aria-selected={activeTab === 'appearance'}
-              aria-controls="panel-appearance"
-              onClick={() => selectTab('appearance')}
-              className={cn(
-                '-mb-px border-b-2 px-4 py-2.5 text-sm font-medium transition-colors',
-                activeTab === 'appearance'
-                  ? 'border-[var(--color-accent)] bg-[var(--color-surface-tertiary)] text-[var(--color-accent-text)]'
-                  : 'border-transparent text-[var(--color-text-tertiary)] hover:text-[var(--color-text-secondary)]',
-              )}
-            >
-              Appearance
-            </button>
-            {user.role === 'admin' ? (
-              <>
-                <button
-                  type="button"
-                  role="tab"
-                  id="tab-users"
-                  aria-selected={activeTab === 'users'}
-                  aria-controls="panel-users"
-                  onClick={() => selectTab('users')}
-                  className={cn(
-                    '-mb-px border-b-2 px-4 py-2.5 text-sm font-medium transition-colors',
-                    activeTab === 'users'
-                      ? 'border-[var(--color-accent)] bg-[var(--color-surface-tertiary)] text-[var(--color-accent-text)]'
-                      : 'border-transparent text-[var(--color-text-tertiary)] hover:text-[var(--color-text-secondary)]',
-                  )}
-                >
-                  Users
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  id="tab-notifications"
-                  aria-selected={activeTab === 'notifications'}
-                  aria-controls="panel-notifications"
-                  onClick={() => selectTab('notifications')}
-                  className={cn(
-                    '-mb-px border-b-2 px-4 py-2.5 text-sm font-medium transition-colors',
-                    activeTab === 'notifications'
-                      ? 'border-[var(--color-accent)] bg-[var(--color-surface-tertiary)] text-[var(--color-accent-text)]'
-                      : 'border-transparent text-[var(--color-text-tertiary)] hover:text-[var(--color-text-secondary)]',
-                  )}
-                >
-                  Notifications
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  id="tab-ldap"
-                  aria-selected={activeTab === 'ldap'}
-                  aria-controls="panel-ldap"
-                  onClick={() => selectTab('ldap')}
-                  className={cn(
-                    '-mb-px border-b-2 px-4 py-2.5 text-sm font-medium transition-colors',
-                    activeTab === 'ldap'
-                      ? 'border-[var(--color-accent)] bg-[var(--color-surface-tertiary)] text-[var(--color-accent-text)]'
-                      : 'border-transparent text-[var(--color-text-tertiary)] hover:text-[var(--color-text-secondary)]',
-                  )}
-                >
-                  LDAP
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  id="tab-backups"
-                  aria-selected={activeTab === 'backups'}
-                  aria-controls="panel-backups"
-                  onClick={() => selectTab('backups')}
-                  className={cn(
-                    '-mb-px border-b-2 px-4 py-2.5 text-sm font-medium transition-colors',
-                    activeTab === 'backups'
-                      ? 'border-[var(--color-accent)] bg-[var(--color-surface-tertiary)] text-[var(--color-accent-text)]'
-                      : 'border-transparent text-[var(--color-text-tertiary)] hover:text-[var(--color-text-secondary)]',
-                  )}
-                >
-                  Backups
-                </button>
-              </>
-            ) : null}
+            {SETTINGS_TABS.filter((tab) => tab === 'appearance' || user.role === 'admin').map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                id={`tab-${tab}`}
+                aria-selected={activeTab === tab}
+                aria-controls={`panel-${tab}`}
+                onClick={() => selectTab(tab)}
+                className={cn(
+                  '-mb-px border-b-2 px-4 py-2.5 text-sm font-medium transition-colors',
+                  activeTab === tab
+                    ? 'border-[var(--color-accent)] bg-[var(--color-surface-tertiary)] text-[var(--color-accent-text)]'
+                    : 'border-transparent text-[var(--color-text-tertiary)] hover:text-[var(--color-text-secondary)]',
+                )}
+              >
+                {SETTINGS_TAB_LABELS[tab]}
+              </button>
+            ))}
           </div>
           <div>
             {activeTab === 'appearance' || user.role !== 'admin' ? (

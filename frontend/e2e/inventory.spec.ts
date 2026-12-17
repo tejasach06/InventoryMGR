@@ -1,25 +1,5 @@
-import { expect, Page, test } from '@playwright/test';
-
-const adminEmail = process.env.INVENTORYMGR_INITIAL_ADMIN_EMAIL ?? 'admin@example.local';
-const adminPassword = process.env.INVENTORYMGR_INITIAL_ADMIN_PASSWORD ?? 'change-me-before-use';
-
-async function loginAsAdmin(page: Page) {
-  await page.goto('/login');
-  const setupButton = page.getByRole('button', { name: 'Create admin account' });
-  const signInButton = page.getByRole('button', { name: 'Sign in', exact: true });
-  await expect(setupButton.or(signInButton)).toBeVisible();
-  if (await setupButton.isVisible()) {
-    await page.getByLabel('Email').fill(adminEmail);
-    await page.getByLabel('Password', { exact: true }).fill(adminPassword);
-    await page.getByLabel('Confirm password').fill(adminPassword);
-    await setupButton.click();
-  } else {
-    await page.getByLabel('Email').fill(adminEmail);
-    await page.getByLabel('Password').fill(adminPassword);
-    await signInButton.click();
-  }
-  await expect(page).toHaveURL(/\/inventory$/);
-}
+import { expect, test } from '@playwright/test';
+import { loginAsAdmin } from './auth';
 
 test('admin creates a Proxmox VM, previews a CSV create/update import, commits it, and sees inventory changes', async ({ page }) => {
   const runId = Date.now();
@@ -34,6 +14,7 @@ test('admin creates a Proxmox VM, previews a CSV create/update import, commits i
   await page.getByLabel('Platform').selectOption('proxmox');
   await page.getByLabel('Cluster').fill('pve-cluster-a');
   await page.locator('#status').selectOption('running');
+  await page.locator('#environment').selectOption('production');
   await page.getByLabel('CPU cores').fill('4');
   await page.getByLabel('Memory GB').fill('8');
   await page.locator('#criticality').selectOption('high');
@@ -107,7 +88,7 @@ test('bulk edits the selected rows', async ({ page }) => {
   await page.goto('/inventory');
 
   await page.getByLabel('Rows per page').selectOption('25');
-  await page.getByLabel('Select all').check();
+  await page.getByLabel('Select all', { exact: true }).check();
   await expect(page.getByRole('toolbar', { name: 'Bulk actions' })).toBeVisible();
   await page.getByRole('button', { name: 'Next page' }).click({ trial: true });
 

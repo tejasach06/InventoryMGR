@@ -11,6 +11,7 @@ use serde_json::json;
 use std::{net::SocketAddr, sync::Arc};
 use tower_http::{compression::CompressionLayer, cors::{AllowOrigin, CorsLayer}, trace::TraceLayer};
 
+mod admin;
 mod api;
 mod core;
 mod db;
@@ -86,9 +87,24 @@ async fn shutdown_signal() {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    core::tls::install_crypto_provider();
     tracing_subscriber::fmt::init();
+    let command = match admin::parse_args(std::env::args()) {
+        Ok(command) => command,
+        Err(usage) => {
+            eprintln!("{usage}");
+            std::process::exit(2);
+        }
+    };
     let settings = Settings::from_env();
     let pool = db::create_pool(&settings.database_url).await?;
+    if let Some(command) = command {
+        if let Err(error) = admin::run(&pool, command).await {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     db::migrate(&pool).await?;
     let state = AppState {
         pool,

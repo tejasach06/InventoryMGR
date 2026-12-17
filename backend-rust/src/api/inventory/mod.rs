@@ -96,8 +96,8 @@ async fn list_vms(State(s):State<AppState>,_:Viewer,RawQuery(raw):RawQuery)->Res
  };
  Ok(Json(json!({"items":items,"total":total,"limit":limit,"offset":offset,"version":version})))
 }
-async fn create_vm(State(s):State<AppState>,u:Editor,_csrf:Csrf,ValidatedJson(v):ValidatedJson<Value>)->Result<(StatusCode,Json<Value>),ApiError>{Ok((StatusCode::CREATED,Json(mutate_vm(&s.pool,None,v,u.0.id).await?)))}
-async fn patch_vm(State(s):State<AppState>,u:Editor,_csrf:Csrf,InventoryId(id):InventoryId,ValidatedJson(v):ValidatedJson<Value>)->Result<Json<Value>,ApiError>{Ok(Json(mutate_vm(&s.pool,Some(id),v,u.0.id).await?))}
+async fn create_vm(State(s):State<AppState>,u:Editor,_csrf:Csrf,ValidatedJson(v):ValidatedJson<Value>)->Result<(StatusCode,Json<Value>),ApiError>{Ok((StatusCode::CREATED,Json(mutate_vm(&s.pool,None,v,u.0.id,None).await?)))}
+async fn patch_vm(State(s):State<AppState>,u:Editor,_csrf:Csrf,InventoryId(id):InventoryId,ValidatedJson(v):ValidatedJson<Value>)->Result<Json<Value>,ApiError>{Ok(Json(mutate_vm(&s.pool,Some(id),v,u.0.id,None).await?))}
 async fn get_vm(State(s):State<AppState>,_:Viewer,InventoryId(id):InventoryId)->Result<Json<Value>,ApiError>{let mut c=s.pool.acquire().await.map_err(db_error)?;Ok(Json(vm_detail(&mut c,id).await?))}
 
 struct DeletionAdmin(Uuid);
@@ -146,6 +146,7 @@ impl JsonSchema for BulkDeleteVms {
         ("request_id", false, FieldKind::String),
         ("version", false, FieldKind::String),
     ];
+    const NULLABLE: &'static [&'static str] = &["request_id", "version"];
 }
 
 async fn bulk_delete_vms(
@@ -182,6 +183,35 @@ async fn create_parent(State(s):State<AppState>,u:Editor,_csrf:Csrf,Extension(r)
 async fn patch_parent(State(s):State<AppState>,u:Editor,_csrf:Csrf,Extension(r):Extension<Resource>,InventoryId(id):InventoryId,ValidatedJson(v):ValidatedJson<Value>)->Result<Json<Value>,ApiError>{validate(r,v.clone(),false)?;let mut tx=s.pool.begin().await.map_err(db_error)?;row(&mut tx,r,id,None).await?;write(&mut tx,r,Some(id),None,v,u.0.id).await?;let d=detail(&mut tx,r,id).await?;tx.commit().await.map_err(db_error)?;Ok(Json(d))}
 async fn delete_parent(State(s):State<AppState>,_:Admin,_csrf:Csrf,Extension(r):Extension<Resource>,InventoryId(id):InventoryId)->Result<(StatusCode,[(axum::http::HeaderName,&'static str);1]),ApiError>{let mut tx=s.pool.begin().await.map_err(db_error)?;delete(&mut tx,r,id,None).await?;tx.commit().await.map_err(db_error)?;Ok((StatusCode::NO_CONTENT,[(axum::http::header::CONTENT_TYPE,"application/json")]))}
 async fn list_children(State(s):State<AppState>,_:Viewer,Extension(r):Extension<Resource>,Path(p):Path<HashMap<String,String>>)->Result<Json<Value>,ApiError>{let parent=identifier(&p,"parent")?;let mut c=s.pool.acquire().await.map_err(db_error)?;require_parent(&mut c,r,parent).await?;Ok(Json(json!(children(&mut c,r,parent).await?)))}
+async fn ensure_no_linked_network_duplicate(
+ tx: &mut sqlx::PgConnection,
+ vm_id: Uuid,
+ exclude_net_id: Option<Uuid>,
+ ip: &str,
+ role: &str,
+ msg: &str,
+) -> Result<(), ApiError> {
+ let norm = crate::core::ip_utils::normalize_ip(ip);
+ let linked_nets: Vec<(Uuid, String, String)> = sqlx::query_as(
+  "SELECT n.id, n.ip_address, n.role::text FROM vm_networks n \
+   WHERE n.vm_id = $1 AND EXISTS (\
+    SELECT 1 FROM vm_ip_mappings m \
+    WHERE m.vm_id = $1 AND (m.public_ip_id = n.id OR m.private_ip_id = n.id)\
+   )"
+ )
+ .bind(vm_id)
+ .fetch_all(&mut *tx)
+ .await
+ .map_err(db_error)?;
+
+ for (lid, lip, lrole) in linked_nets {
+  if exclude_net_id != Some(lid) && lrole == role && crate::core::ip_utils::normalize_ip(&lip) == norm {
+   return Err(ApiError::conflict(msg));
+  }
+ }
+ Ok(())
+}
+
 async fn create_child(State(s):State<AppState>,u:Editor,_csrf:Csrf,Extension(r):Extension<Resource>,Path(p):Path<HashMap<String,String>>,ValidatedJson(v):ValidatedJson<Value>)->Result<(StatusCode,Json<Value>),ApiError>{
  validate(r,v.clone(),true)?;
  let parent=identifier(&p,"parent")?;
@@ -190,24 +220,7 @@ async fn create_child(State(s):State<AppState>,u:Editor,_csrf:Csrf,Extension(r):
   lock_vm(&mut tx,parent).await?;
   let new_ip=v.get("ip_address").and_then(Value::as_str).unwrap_or("");
   let new_role=v.get("role").and_then(Value::as_str).unwrap_or("private");
-  let norm_new=crate::core::ip_utils::normalize_ip(new_ip);
-  let linked_nets: Vec<(Uuid, String, String)> = sqlx::query_as(
-   "SELECT n.id, n.ip_address, n.role::text FROM vm_networks n \
-    WHERE n.vm_id = $1 AND EXISTS (\
-     SELECT 1 FROM vm_ip_mappings m \
-     WHERE m.vm_id = $1 AND (m.public_ip_id = n.id OR m.private_ip_id = n.id)\
-    )"
-  )
-  .bind(parent)
-  .fetch_all(&mut *tx)
-  .await
-  .map_err(db_error)?;
-
-  for (_lid, lip, lrole) in linked_nets {
-   if lrole == new_role && crate::core::ip_utils::normalize_ip(&lip) == norm_new {
-    return Err(ApiError::conflict("Cannot add duplicate network entry for an IP address linked in IP mappings; update mappings first"));
-   }
-  }
+  ensure_no_linked_network_duplicate(&mut tx,parent,None,new_ip,new_role,"Cannot add duplicate network entry for an IP address linked in IP mappings; update mappings first").await?;
  }else{require_parent(&mut tx,r,parent).await?;}
  let mut v=write(&mut tx,r,None,Some(parent),v,u.0.id).await?;
  if r.parent.unwrap().0=="vms"{health(&mut tx,parent).await?;}
@@ -242,25 +255,7 @@ async fn patch_child(State(s):State<AppState>,u:Editor,_csrf:Csrf,Extension(r):E
   if v.get("ip_address").is_some() || v.get("role").is_some() {
    let effective_ip = v.get("ip_address").and_then(Value::as_str).unwrap_or_else(|| existing["ip_address"].as_str().unwrap_or(""));
    let effective_role = v.get("role").and_then(Value::as_str).unwrap_or_else(|| existing["role"].as_str().unwrap_or("private"));
-   let norm_effective = crate::core::ip_utils::normalize_ip(effective_ip);
-
-   let linked_nets: Vec<(Uuid, String, String)> = sqlx::query_as(
-    "SELECT n.id, n.ip_address, n.role::text FROM vm_networks n \
-     WHERE n.vm_id = $1 AND EXISTS (\
-      SELECT 1 FROM vm_ip_mappings m \
-      WHERE m.vm_id = $1 AND (m.public_ip_id = n.id OR m.private_ip_id = n.id)\
-     )"
-   )
-   .bind(parent)
-   .fetch_all(&mut *tx)
-   .await
-   .map_err(db_error)?;
-
-   for (lid, lip, lrole) in linked_nets {
-    if lid != id && lrole == effective_role && crate::core::ip_utils::normalize_ip(&lip) == norm_effective {
-     return Err(ApiError::conflict("Cannot modify network entry to duplicate an IP address linked in IP mappings; update mappings first"));
-    }
-   }
+   ensure_no_linked_network_duplicate(&mut tx,parent,Some(id),effective_ip,effective_role,"Cannot modify network entry to duplicate an IP address linked in IP mappings; update mappings first").await?;
   }
  }
  let mut v=write(&mut tx,r,Some(id),Some(parent),v,u.0.id).await?;
@@ -289,7 +284,8 @@ async fn clone_vm(State(s):State<AppState>,u:Editor,_csrf:Csrf,InventoryId(id):I
  let mut tx=s.pool.begin().await.map_err(db_error)?;
  lock_vm(&mut tx,id).await?;
  let mut old=vm_detail(&mut tx,id).await?;
- old["name"]=json!(format!("{}-copy",old["name"].as_str().unwrap()));
+ let base_name: String = old["name"].as_str().unwrap().chars().take(250).collect();
+ old["name"]=json!(format!("{base_name}-copy"));
  old["external_id"]=Value::Null;
  let v=write(&mut tx,VM,None,None,old.clone(),u.0.id).await?;
  let new_id=Uuid::parse_str(v["id"].as_str().unwrap()).unwrap();
@@ -316,13 +312,9 @@ async fn bulk(State(s):State<AppState>,u:Editor,_csrf:Csrf,ValidatedJson(payload
  if targets.len()>1000{return Err(ApiError::invalid(format!("{} VMs matched; bulk edit is limited to 1000",targets.len())));}
  let mut updated=0;let mut failed=Vec::new();
  for id in targets{
-  let mut values=request.patch.clone();
-  if !request.adds.is_empty()||!request.removes.is_empty(){
-   let mut c=s.pool.acquire().await.map_err(db_error)?;let old=row(&mut c,VM,id,None).await?;
-   let mut tags:Vec<String>=old["tags"].as_array().unwrap().iter().filter_map(Value::as_str).filter(|t|!request.removes.iter().any(|r|r.eq_ignore_ascii_case(t))).map(str::to_owned).collect();
-   let existing=tags.clone();for t in &request.adds{if !existing.iter().any(|e|e.eq_ignore_ascii_case(t)){tags.push(t.clone());}}values["tags"]=json!(tags);
-  }
-  let outcome=match mutate_vm(&s.pool,Some(id),values,u.0.id).await{Ok(_)=>if request.app_adds.is_empty()&&request.app_removes.is_empty(){Ok(())}else{bulk_applications(&s.pool,id,&request.app_adds,&request.app_removes).await},Err(e)=>Err(e)};
+  let tag_ops = (!request.adds.is_empty() || !request.removes.is_empty())
+   .then_some((request.adds.as_slice(), request.removes.as_slice()));
+  let outcome=match mutate_vm(&s.pool,Some(id),request.patch.clone(),u.0.id,tag_ops).await{Ok(_)=>if request.app_adds.is_empty()&&request.app_removes.is_empty(){Ok(())}else{bulk_applications(&s.pool,id,&request.app_adds,&request.app_removes).await},Err(e)=>Err(e)};
   match outcome{Ok(())=>updated+=1,Err(e)=>failed.push(json!({"id":id,"message":if e.message.is_empty(){e.detail.map(|v|v.to_string()).unwrap_or_default()}else{e.message}}))}
  }
  Ok(Json(json!({"updated":updated,"failed":failed})))

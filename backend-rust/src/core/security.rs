@@ -134,18 +134,25 @@ pub fn create_session_token(
     )
 }
 
-pub fn decode_session_token(
+pub fn decode_token<T: serde::de::DeserializeOwned>(
     token: &str,
     secret: &str,
-) -> Result<SessionClaims, jsonwebtoken::errors::Error> {
+) -> Result<T, jsonwebtoken::errors::Error> {
     let mut validation = Validation::default();
     validation.leeway = 0;
-    decode::<SessionClaims>(
+    decode::<T>(
         token,
         &DecodingKey::from_secret(secret.as_bytes()),
         &validation,
     )
     .map(|data| data.claims)
+}
+
+pub fn decode_session_token(
+    token: &str,
+    secret: &str,
+) -> Result<SessionClaims, jsonwebtoken::errors::Error> {
+    decode_token(token, secret)
 }
 
 pub fn create_refresh_token(
@@ -177,14 +184,7 @@ pub fn decode_refresh_token(
     token: &str,
     secret: &str,
 ) -> Result<RefreshClaims, jsonwebtoken::errors::Error> {
-    let mut validation = Validation::default();
-    validation.leeway = 0;
-    decode::<RefreshClaims>(
-        token,
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &validation,
-    )
-    .map(|data| data.claims)
+    decode_token(token, secret)
 }
 
 #[cfg(test)]

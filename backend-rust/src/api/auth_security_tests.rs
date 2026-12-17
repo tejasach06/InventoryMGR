@@ -15,7 +15,7 @@ impl Database {
     }
     async fn start() -> (Self, AppState) {
         let name = format!("inventorymgr-auth-test-{}", Uuid::new_v4().simple());
-        Self::command(&["run", "--detach", "--rm", "--name", &name, "--publish", "127.0.0.1::5432", "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "docker.io/library/postgres:17-bookworm@sha256:858bb5e98eed02eb8cafbcdc007f9a65d1b613972028944a8ec2133ccaf80d27"]);
+        Self::command(&["run", "--detach", "--rm", "--name", &name, "--publish", "127.0.0.1::5432", "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "docker.io/library/postgres:18-trixie@sha256:32f5fdbf4d27ebe0d4552313126a593400f40b21bff207e43617b2305838bce3"]);
         let database = Self(name);
         let binding = Self::command(&["port", &database.0, "5432/tcp"]);
         let port = binding.rsplit(':').next().unwrap();
@@ -32,7 +32,7 @@ impl Database {
         let state = AppState {
             pool,
             settings: Arc::new(Settings {
-                app_env: "test".into(), database_url: url, jwt_secret: "auth-regression-fixture-key-not-production".into(),
+                app_env: "test".into(), database_url: url, jwt_secret: "auth-regression-fixture-key-not-production".into(), encryption_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".into(),
                 session_cookie_name: "session".into(), csrf_cookie_name: "csrf".into(), secure_cookies: false,
                 cors_origins: Vec::new(), backup_dir: format!("/tmp/{}", database.0), pg_bin_dir: String::new(),
                 host: "127.0.0.1".into(), port: 0,
@@ -579,7 +579,7 @@ impl Directory {
         Self { task, uri, base_dn, password_binds }
     }
     async fn configure(&self, state: &AppState) {
-        ldap::save(&state.pool, &state.settings.jwt_secret, json!({"enabled":true,"server_uri":self.uri,"user_base_dn":self.base_dn})).await.unwrap();
+        ldap::save(&state.pool, &state.settings, json!({"enabled":true,"server_uri":self.uri,"user_base_dn":self.base_dn})).await.unwrap();
     }
     fn binds(&self, uid: &str) -> usize {
         self.password_binds.lock().get(&format!("uid={uid},{}", self.base_dn)).copied().unwrap_or(0)
@@ -670,11 +670,44 @@ async fn ldap_alias_domains_share_a_login_budget() {
 
 #[tokio::test]
 #[ignore = "requires Podman; creates and removes its own PostgreSQL 17 container"]
+async fn ldap_settings_are_admin_only_and_saving_upgrades_legacy_bind_password() {
+    use base64::{engine::general_purpose::URL_SAFE, Engine};
+    use sha2::{Digest, Sha256};
+    let (_database, state) = Database::start().await;
+    let mut admin = Browser::default();
+    assert_eq!(admin.request(&state, "POST", "/auth/setup", Some(json!({"email":"admin@example.com","password":"admin-password"}))).await.0, StatusCode::CREATED);
+    assert_eq!(admin.request(&state, "POST", "/users", Some(json!({"email":"viewer@example.com","password":"user-password","role":"viewer"}))).await.0, StatusCode::CREATED);
+    let mut viewer = Browser::default();
+    assert_eq!(viewer.login(&state, "viewer@example.com", "user-password").await, StatusCode::OK);
+    let config = json!({"enabled":false,"server_uri":"ldap://directory.example:389","user_base_dn":"dc=example,dc=com","bind_dn":"cn=svc,dc=example,dc=com"});
+    assert_eq!(viewer.request(&state, "GET", "/settings/ldap", None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(viewer.request(&state, "PUT", "/settings/ldap", Some(config.clone())).await.0, StatusCode::FORBIDDEN);
+
+    // A value written by the old release: Fernet keyed from the JWT secret.
+    let legacy = fernet::Fernet::new(&URL_SAFE.encode(Sha256::digest(state.settings.jwt_secret.as_bytes()))).unwrap().encrypt(b"legacy-bind-password");
+    assert_eq!(admin.request(&state, "PUT", "/settings/ldap", Some(config.clone())).await.0, StatusCode::OK);
+    let stored = || async { sqlx::query_scalar::<_, Option<String>>("SELECT bind_password_encrypted FROM ldap_config WHERE id=1").fetch_one(&state.pool).await.unwrap() };
+    sqlx::query("UPDATE ldap_config SET bind_password_encrypted=$1 WHERE id=1").bind(&legacy).execute(&state.pool).await.unwrap();
+    let (status, body) = admin.request(&state, "PUT", "/settings/ldap", Some(config.clone())).await;
+    assert_eq!((status, &body["bind_password_set"]), (StatusCode::OK, &json!(true)), "{body}");
+    assert!(body.get("bind_password_encrypted").is_none(), "{body}");
+    let upgraded = stored().await.unwrap();
+    assert!(upgraded.starts_with("v1:"), "legacy value was not rewritten");
+    let key = &state.settings.encryption_key;
+    assert_eq!(crate::core::crypto::decrypt_secret(&upgraded, key, "wrong-jwt").as_deref(), Some("legacy-bind-password"));
+
+    // A newly stored password no longer depends on the JWT secret.
+    assert_eq!(admin.request(&state, "PUT", "/settings/ldap", Some(json!({"bind_password":"fresh-bind-password","enabled":false,"server_uri":"ldap://directory.example:389","user_base_dn":"dc=example,dc=com"}))).await.0, StatusCode::OK);
+    assert_eq!(crate::core::crypto::decrypt_secret(&stored().await.unwrap(), key, "rotated-jwt").as_deref(), Some("fresh-bind-password"));
+}
+
+#[tokio::test]
+#[ignore = "requires Podman; creates and removes its own PostgreSQL 17 container"]
 async fn ldap_custom_or_filter_charges_resolved_dn_before_password_bind() {
     let (_database, mut state) = Database::start().await;
     Arc::make_mut(&mut state.settings).app_env = "production".into();
     let directory = Directory::with_users(&["alice@example.com", "bob@example.com"]).await;
-    ldap::save(&state.pool, &state.settings.jwt_secret, json!({
+    ldap::save(&state.pool, &state.settings, json!({
         "enabled":true, "server_uri":directory.uri, "user_base_dn":directory.base_dn,
         "user_filter":"(|(uid={username})(mail={email}))"
     })).await.unwrap();
@@ -766,7 +799,7 @@ async fn login_and_setup_reject_oversized_string_fields_before_database_work() {
     let state = AppState {
         pool: sqlx::postgres::PgPoolOptions::new().acquire_timeout(Duration::from_millis(50)).connect_lazy("postgresql://127.0.0.1:1/unused").unwrap(),
         settings: Arc::new(Settings {
-            app_env: "test".into(), database_url: String::new(), jwt_secret: "fixture-only".into(),
+            app_env: "test".into(), database_url: String::new(), jwt_secret: "fixture-only".into(), encryption_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".into(),
             session_cookie_name: "session".into(), csrf_cookie_name: "csrf".into(), secure_cookies: false,
             cors_origins: Vec::new(), backup_dir: String::new(), pg_bin_dir: String::new(), host: "127.0.0.1".into(), port: 0,
         }),
@@ -826,4 +859,123 @@ async fn login_failure_is_identical_for_unknown_email_and_wrong_password() {
     let unknown = attempt("nobody@example.com").await;
     assert_eq!(known.0, StatusCode::UNAUTHORIZED);
     assert_eq!(known, unknown);
+}
+
+#[tokio::test]
+#[ignore = "requires Podman; creates and removes its own PostgreSQL 17 container"]
+async fn admin_create_succeeds_and_user_can_log_in() {
+    let (_database, state) = Database::start().await;
+    let user = crate::admin::create_admin(&state.pool, "Recovery@Example.COM", "recovery-password")
+        .await
+        .unwrap();
+    assert_eq!(user.email, "recovery@example.com");
+    assert_eq!(user.role, crate::models::user::UserRole::Admin);
+    assert!(user.is_active);
+    assert_eq!(user.auth_source, "local");
+
+    let mut browser = Browser::default();
+    assert_eq!(
+        browser.login(&state, "recovery@example.com", "recovery-password").await,
+        StatusCode::OK
+    );
+    let (status, me) = browser.request(&state, "GET", "/auth/me", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["role"], "admin");
+}
+
+#[tokio::test]
+#[ignore = "requires Podman; creates and removes its own PostgreSQL 17 container"]
+async fn admin_create_on_existing_email_fails_without_promoting() {
+    let (_database, state) = Database::start().await;
+    let mut admin = Browser::default();
+    assert_eq!(
+        admin
+            .request(
+                &state,
+                "POST",
+                "/auth/setup",
+                Some(json!({"email":"admin@example.com","password":"admin-password"})),
+            )
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        admin
+            .request(
+                &state,
+                "POST",
+                "/users",
+                Some(json!({"email":"viewer@example.com","password":"viewer-password","role":"viewer"})),
+            )
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+
+    let err = crate::admin::create_admin(&state.pool, "viewer@example.com", "another-password")
+        .await
+        .unwrap_err();
+    assert!(err.contains("already exists"), "{err}");
+
+    let mut viewer = Browser::default();
+    assert_eq!(viewer.login(&state, "viewer@example.com", "viewer-password").await, StatusCode::OK);
+    let (status, me) = viewer.request(&state, "GET", "/auth/me", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["role"], "viewer");
+}
+
+#[tokio::test]
+#[ignore = "requires Podman; creates and removes its own PostgreSQL 17 container"]
+async fn admin_reset_password_changes_password_and_revokes_sessions() {
+    let (_database, state) = Database::start().await;
+    let mut admin = Browser::default();
+    assert_eq!(
+        admin
+            .request(
+                &state,
+                "POST",
+                "/auth/setup",
+                Some(json!({"email":"admin@example.com","password":"admin-password"})),
+            )
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    assert_eq!(admin.request(&state, "GET", "/auth/me", None).await.0, StatusCode::OK);
+
+    assert!(crate::admin::reset_password(&state.pool, "nobody@example.com", "new-admin-password")
+        .await
+        .is_err());
+
+    let updated = crate::admin::reset_password(&state.pool, "admin@example.com", "new-admin-password")
+        .await
+        .unwrap();
+    assert!(updated.is_active);
+
+    // Existing session must be revoked.
+    assert_eq!(admin.request(&state, "GET", "/auth/me", None).await.0, StatusCode::UNAUTHORIZED);
+
+    let mut fresh = Browser::default();
+    assert_eq!(fresh.login(&state, "admin@example.com", "admin-password").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(fresh.login(&state, "admin@example.com", "new-admin-password").await, StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "requires Podman; creates and removes its own PostgreSQL 17 container"]
+async fn admin_reset_password_refuses_ldap_user() {
+    let (_database, state) = Database::start().await;
+    sqlx::query(
+        "INSERT INTO users(id,email,password_hash,role,is_active,auth_source,preferences,created_at,updated_at) \
+         VALUES($1,'ldap@example.com','unused','admin',true,'ldap','{}',now(),now())",
+    )
+    .bind(Uuid::new_v4())
+    .execute(&state.pool)
+    .await
+    .unwrap();
+
+    let err = crate::admin::reset_password(&state.pool, "ldap@example.com", "new-password")
+        .await
+        .unwrap_err();
+    assert!(err.contains("non-local"), "{err}");
 }

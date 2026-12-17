@@ -1,22 +1,23 @@
-import { API_PREFIX, apiRequest } from './core';
-import type { Application, AuditLogEntry, BulkPatch, BulkResult, Disk, DueVm, DuplicateIp, ExportPreview, Network, Vm, VmList, VmPayload } from './types';
+import { API_PREFIX, apiBlob, apiRequest } from './core';
+import type { Application, AuditLogEntry, BulkPatch, BulkResult, DueVm, DuplicateIp, ExportPreview, Vm, VmList, VmPayload } from './types';
 
 export const vms = {
   listVms: (params: URLSearchParams) => apiRequest<VmList>(`/vms?${params.toString()}`),
-  getVm: (id: string) => apiRequest<Vm>(`/vms/${id}`),
-  createVm: (payload: VmPayload) => apiRequest<Vm>('/vms', { method: 'POST', body: JSON.stringify(payload) }),
+  getVm: (id: string) => apiRequest<Vm>(`/vms/${encodeURIComponent(id)}`),
+  createVm: (payload: VmPayload) => apiRequest<Vm>('/vms', { method: 'POST', json: payload }),
   updateVm: (id: string, payload: Partial<VmPayload>) =>
-    apiRequest<Vm>(`/vms/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
-  deleteVm: (id: string) => apiRequest<null>(`/vms/${id}`, { method: 'DELETE' }),
+    apiRequest<Vm>(`/vms/${encodeURIComponent(id)}`, { method: 'PATCH', json: payload }),
+  deleteVm: (id: string) => apiRequest<null>(`/vms/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   bulkDeleteVms: (body: { ids: string[]; request_id?: string; version?: string }) =>
-    apiRequest<null>('/vms/bulk-delete', { method: 'POST', body: JSON.stringify(body) }),
-  cloneVm: (id: string) => apiRequest<Vm>(`/vms/${id}/clone`, { method: 'POST' }),
+    apiRequest<null>('/vms/bulk-delete', { method: 'POST', json: body }),
+  cloneVm: (id: string) => apiRequest<Vm>(`/vms/${encodeURIComponent(id)}/clone`, { method: 'POST' }),
   bulkUpdateVms: (body: { ids?: string[]; filters?: Record<string, unknown>; patch: BulkPatch }) =>
     apiRequest<BulkResult>('/vms/bulk', {
       method: 'POST',
-      body: JSON.stringify(body),
+      json: body,
     }),
   exportUrl: (params: URLSearchParams) => `${API_PREFIX}/vms/export?${params.toString()}`,
+  exportBlob: (params: URLSearchParams) => apiBlob(`/vms/export?${params.toString()}`),
   exportPreview: (params: URLSearchParams) =>
     apiRequest<ExportPreview>(`/vms/export?${params.toString()}`),
   listVmOwners: () => apiRequest<string[]>('/vms/owners'),
@@ -27,32 +28,19 @@ export const vms = {
   listVmOsDistributions: () => apiRequest<string[]>('/vms/os-distributions'),
   listVmSuggestions: () => apiRequest<Record<string, string[]>>('/vms/suggestions'),
 
-  listDisks: (vmId: string) => apiRequest<Disk[]>(`/vms/${vmId}/disks`),
-  addDisk: (vmId: string, payload: Omit<Disk, 'id' | 'vm_id'>) =>
-    apiRequest<Disk>(`/vms/${vmId}/disks`, { method: 'POST', body: JSON.stringify(payload) }),
-  deleteDisk: (vmId: string, diskId: string) =>
-    apiRequest<null>(`/vms/${vmId}/disks/${diskId}`, { method: 'DELETE' }),
-
-  listNetworks: (vmId: string) => apiRequest<Network[]>(`/vms/${vmId}/networks`),
-  addNetwork: (vmId: string, payload: Omit<Network, 'id' | 'vm_id'>) =>
-    apiRequest<Network>(`/vms/${vmId}/networks`, { method: 'POST', body: JSON.stringify(payload) }),
-  deleteNetwork: (vmId: string, networkId: string) =>
-    apiRequest<null>(`/vms/${vmId}/networks/${networkId}`, { method: 'DELETE' }),
-
-  listApplications: (vmId: string) => apiRequest<Application[]>(`/vms/${vmId}/applications`),
   addApplication: (vmId: string, payload: Omit<Application, 'id' | 'vm_id'>) =>
-    apiRequest<Application>(`/vms/${vmId}/applications`, { method: 'POST', body: JSON.stringify(payload) }),
+    apiRequest<Application>(`/vms/${encodeURIComponent(vmId)}/applications`, { method: 'POST', json: payload }),
   deleteApplication: (vmId: string, appId: string) =>
-    apiRequest<null>(`/vms/${vmId}/applications/${appId}`, { method: 'DELETE' }),
+    apiRequest<null>(`/vms/${encodeURIComponent(vmId)}/applications/${encodeURIComponent(appId)}`, { method: 'DELETE' }),
 
   getAuditLog: (vmId: string, limit = 50) =>
-    apiRequest<AuditLogEntry[]>(`/vms/${vmId}/audit?limit=${limit}`),
+    apiRequest<AuditLogEntry[]>(`/vms/${encodeURIComponent(vmId)}/audit?limit=${limit}`),
 
   decommissionNotifications: () => apiRequest<DueVm[]>('/notifications/decommissions'),
   ackDecommissions: (vmIds?: string[]) =>
     apiRequest<null>('/notifications/decommissions/ack', {
       method: 'POST',
-      body: JSON.stringify({ vm_ids: vmIds ?? null }),
+      json: { vm_ids: vmIds ?? null },
     }),
   duplicateIpNotifications: () => apiRequest<DuplicateIp[]>('/notifications/duplicate-ips'),
 };

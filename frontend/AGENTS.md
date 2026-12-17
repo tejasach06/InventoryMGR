@@ -10,7 +10,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## Docker image
 
-`Dockerfile` uses Node.js 24 Trixie in both stages. The `builder` stage installs
+`Dockerfile` uses Node.js 24 Alpine in both stages. The `builder` stage installs
 frozen pnpm dependencies and creates the Next.js standalone output. The runtime
 stage removes Corepack, npm, and Yarn, then copies `public`, `.next/standalone`,
 `.next/static`, and `healthcheck.cjs`. It runs as UID 1000.

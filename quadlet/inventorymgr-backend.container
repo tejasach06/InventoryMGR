@@ -12,18 +12,26 @@ PublishPort=127.0.0.1:8000:8000
 Environment=APP_ENV=production
 Environment=BACKUP_DIR=/var/lib/inventorymgr/backups
 Secret=inventorymgr-jwt-secret,type=env,target=JWT_SECRET
+Secret=inventorymgr-encryption-key,type=env,target=ENCRYPTION_KEY
 Secret=inventorymgr-database-url,type=env,target=DATABASE_URL
+Secret=inventorymgr-db-ca,type=mount,target=db_ca
 Volume=%h/inventorymgr-backups:/var/lib/inventorymgr/backups:Z
+UserNS=keep-id:uid=1000,gid=1000
+DropCapability=ALL
+NoNewPrivileges=true
 HealthCmd=curl -f http://127.0.0.1:8000/api/health
 HealthInterval=30s
 HealthTimeout=5s
 HealthRetries=3
+Notify=healthy
 StopTimeout=30
 
 [Service]
 Restart=always
 TimeoutStartSec=900
 TimeoutStopSec=45
+MemoryMax=256M
+CPUQuota=50%
 
 [Install]
 WantedBy=default.target

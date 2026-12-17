@@ -1,6 +1,6 @@
 use crate::{
     core::error::Error,
-    core::{crypto, security::hash_password},
+    core::{config::Settings, crypto, security::hash_password},
     models::user::{User, UserRole},
 };
 use ldap3::{Ldap, LdapConnAsync, LdapConnSettings, Scope, SearchEntry};
@@ -60,7 +60,7 @@ impl Config {
 pub async fn config(pool: &PgPool) -> Result<Option<Config>, Error> {
     sqlx::query_as("SELECT enabled,server_uri,start_tls,verify_tls,bind_dn,bind_password_encrypted,user_base_dn,user_filter,email_attribute,group_attribute,admin_group_dn,editor_group_dn,viewer_group_dn,default_role FROM ldap_config WHERE id=1").fetch_optional(pool).await.map_err(Error::from)
 }
-pub async fn save(pool: &PgPool, secret: &str, v: Value) -> Result<Config, Error> {
+pub async fn save(pool: &PgPool, settings: &Settings, v: Value) -> Result<Config, Error> {
     let mut merged = serde_json::to_value(Config::default()).unwrap();
     for (k, value) in v
         .as_object()
@@ -92,11 +92,18 @@ pub async fn save(pool: &PgPool, secret: &str, v: Value) -> Result<Config, Error
         return Err(Error::Invalid("user_filter must contain {username} or {email}".into()));
     }
     c.bind_password_encrypted = config(pool).await?.and_then(|x| x.bind_password_encrypted);
+    // Legacy Fernet values are re-encrypted in the new format on save; if the old JWT-derived key no longer
+    // opens one, keep it as is (the admin must re-enter the password).
+    if let Some(token) = c.bind_password_encrypted.as_deref().filter(|t| crypto::is_legacy(t)) {
+        if let Some(password) = crypto::decrypt_secret(token, &settings.encryption_key, &settings.jwt_secret) {
+            c.bind_password_encrypted = Some(crypto::encrypt_secret(&password, &settings.encryption_key));
+        }
+    }
     if let Some(password) = v.get("bind_password").and_then(Value::as_str) {
         c.bind_password_encrypted = if password.is_empty() {
             None
         } else {
-            Some(crypto::encrypt_secret(password, secret))
+            Some(crypto::encrypt_secret(password, &settings.encryption_key))
         };
     }
     sqlx::query("INSERT INTO ldap_config(id,enabled,server_uri,start_tls,verify_tls,bind_dn,bind_password_encrypted,user_base_dn,user_filter,email_attribute,group_attribute,admin_group_dn,editor_group_dn,viewer_group_dn,default_role,created_at,updated_at) VALUES(1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now(),now()) ON CONFLICT(id) DO UPDATE SET enabled=$1,server_uri=$2,start_tls=$3,verify_tls=$4,bind_dn=$5,bind_password_encrypted=$6,user_base_dn=$7,user_filter=$8,email_attribute=$9,group_attribute=$10,admin_group_dn=$11,editor_group_dn=$12,viewer_group_dn=$13,default_role=$14,updated_at=now()") .bind(c.enabled).bind(&c.server_uri).bind(c.start_tls).bind(c.verify_tls).bind(&c.bind_dn).bind(&c.bind_password_encrypted).bind(&c.user_base_dn).bind(&c.user_filter).bind(&c.email_attribute).bind(&c.group_attribute).bind(&c.admin_group_dn).bind(&c.editor_group_dn).bind(&c.viewer_group_dn).bind(&c.default_role).execute(pool).await.map_err(Error::from)?;
@@ -113,11 +120,11 @@ async fn connect(c: &Config) -> Result<Ldap, String> {
     ldap3::drive!(conn);
     Ok(ldap)
 }
-async fn service(c: &Config, secret: &str) -> Result<Ldap, String> {
+async fn service(c: &Config, settings: &Settings) -> Result<Ldap, String> {
     let password = c
         .bind_password_encrypted
         .as_ref()
-        .and_then(|p| crypto::decrypt_secret(p, secret));
+        .and_then(|p| crypto::decrypt_secret(p, &settings.encryption_key, &settings.jwt_secret));
     if c.bind_dn.as_ref().is_some_and(|s| !s.is_empty()) && password.is_none() {
         return Err("Configured LDAP bind password cannot be decrypted".into());
     }
@@ -193,11 +200,11 @@ impl ResolvedEntry {
         &self.0.dn
     }
 }
-pub async fn resolve(c: &Config, secret: &str, email: &str) -> Result<Option<ResolvedEntry>, String> {
+pub async fn resolve(c: &Config, settings: &Settings, email: &str) -> Result<Option<ResolvedEntry>, String> {
     if !c.enabled {
         return Ok(None);
     }
-    let mut ldap = service(c, secret).await?;
+    let mut ldap = service(c, settings).await?;
     let entry = find(c, &mut ldap, email).await?;
     let _ = ldap.unbind().await;
     Ok(entry.map(ResolvedEntry))
@@ -257,7 +264,7 @@ fn blocked_ip(ip: std::net::IpAddr) -> bool {
 /// link-local services (cloud metadata). RFC1918 ranges stay allowed: real directories live there.
 /// shortcut: the name is resolved again at connect time, so DNS rebinding can still slip through; pin the resolved address if that matters.
 async fn check_target(uri: &str) -> Result<(), String> {
-    let url = reqwest::Url::parse(uri).map_err(|_| "Invalid LDAP server URI".to_owned())?;
+    let url = url::Url::parse(uri).map_err(|_| "Invalid LDAP server URI".to_owned())?;
     let host = url.host_str().map(|h| h.trim_matches(['[', ']'])).filter(|h| !h.is_empty())
         .ok_or("LDAP server URI has no host")?;
     let port = url.port().unwrap_or(if url.scheme() == "ldaps" { 636 } else { 389 });
@@ -270,13 +277,13 @@ async fn check_target(uri: &str) -> Result<(), String> {
     }
     Ok(())
 }
-pub async fn test(pool: &PgPool, secret: &str, username: Option<&str>, password: Option<&str>) -> Result<Probe, Error> {
+pub async fn test(pool: &PgPool, settings: &Settings, username: Option<&str>, password: Option<&str>) -> Result<Probe, Error> {
     let Some(c) = config(pool).await? else {
         return Ok(Probe { ok: false, message: "LDAP settings have not been saved".into() });
     };
     let result = async {
         check_target(&c.server_uri).await?;
-        let mut ldap = service(&c, secret).await?;
+        let mut ldap = service(&c, settings).await?;
         let username = username.unwrap_or("");
         if username.is_empty() {
             let _ = ldap.unbind().await;

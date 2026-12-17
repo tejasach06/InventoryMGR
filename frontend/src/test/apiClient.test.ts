@@ -7,8 +7,9 @@ import { dashboard as dashboardApi } from '../api/dashboard';
 import { backups as backupsApi } from '../api/backups';
 import { imports as importsApi } from '../api/imports';
 import { settings as settingsApi } from '../api/settings';
+import { storage as storageApi } from '../api/storage';
 import { auth as authApi } from '../api/auth';
-import { ApiError, apiRequest, detailMessage } from '../api/core';
+import { ApiError, apiBlob, apiRequest, detailMessage } from '../api/core';
 import type { VmPayload } from '../api/types';
 
 interface FakeResponseInit {
@@ -264,6 +265,77 @@ describe('apiRequest', () => {
     const lastCallInit = fetchMock.mock.calls[2][1];
     expect(headerValue(lastCallInit, 'X-CSRF-Token')).toBe('new');
   });
+
+  it('does not call /auth/refresh on 401 from /auth/login, /auth/setup, or /auth/refresh', async () => {
+    for (const path of ['/auth/login', '/auth/setup', '/auth/refresh']) {
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValueOnce(fakeResponse({ status: 401, body: '{"detail":"Invalid credentials"}' }));
+      await expect(apiRequest(path, { method: 'POST', json: {} })).rejects.toMatchObject({ status: 401 });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('aborts stalled response body reads when timeoutMs expires', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementationOnce((_url: string, init: RequestInit) => Promise.resolve({
+        ok: true,
+        status: 200,
+        text: () => new Promise<string>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        }),
+      } as unknown as Response));
+
+      const pending = apiRequest('/vms', { timeoutMs: 25 });
+      const assertion = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      await vi.advanceTimersByTimeAsync(30);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('serializes json option and sets Content-Type', async () => {
+    fetchMock.mockResolvedValue(fakeResponse({ status: 200, body: '{}' }));
+    await apiRequest('/vms', { method: 'POST', json: { name: 'vm-1' } });
+    const [, init] = lastFetchCall();
+    expect(init.body).toBe('{"name":"vm-1"}');
+    expect(headerValue(init, 'Content-Type')).toBe('application/json');
+  });
+
+  it('apiBlob retries after a 401 refresh and returns blob with Content-Disposition', async () => {
+    const blob = new Blob(['id,name\n1,vm1'], { type: 'text/csv' });
+    fetchMock
+      .mockResolvedValueOnce(fakeResponse({ status: 401, body: '{"detail":"expired"}' }))
+      .mockResolvedValueOnce(fakeResponse({ status: 200, body: '{"ok":true}' }))
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'Content-Disposition': 'attachment; filename="vms.csv"' }),
+        blob: async () => blob,
+      } as unknown as Response);
+
+    const res = await apiBlob('/vms/export?all=true');
+    expect(res.contentDisposition).toBe('attachment; filename="vms.csv"');
+    expect(res.blob).toBe(blob);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('url-encodes path parameters in API wrappers', async () => {
+    fetchMock.mockResolvedValue(fakeResponse({ status: 200, body: '{}' }));
+    await vmsApi.getVm('a/b?c#d');
+    expect(lastFetchCall()[0]).toBe('/api/vms/a%2Fb%3Fc%23d');
+    await clustersApi.deleteNode('c/1', 'n/2');
+    expect(lastFetchCall()[0]).toBe('/api/clusters/c%2F1/nodes/n%2F2');
+    await storageApi.deleteLun('v/1', 'l/2');
+    expect(lastFetchCall()[0]).toBe('/api/storage/volumes/v%2F1/luns/l%2F2');
+    await authApi.deleteUser('u/1');
+    expect(lastFetchCall()[0]).toBe('/api/users/u%2F1');
+    await importsApi.commitImport('i/1');
+    expect(lastFetchCall()[0]).toBe('/api/imports/i%2F1/commit');
+    await settingsApi.getColumnPreferences('p/1');
+    expect(lastFetchCall()[0]).toBe('/api/user/preferences/p%2F1');
+  });
 });
 
 describe('ApiError', () => {
@@ -320,7 +392,6 @@ describe('api client methods', () => {
       { run: () => authApi.updateUser('u1', { role: 'admin' }), url: '/api/users/u1', method: 'PATCH' },
       { run: () => vmsApi.getVm('v1'), url: '/api/vms/v1', method: 'GET' },
       { run: () => vmsApi.deleteVm('v1'), url: '/api/vms/v1', method: 'DELETE' },
-      { run: () => importsApi.getImport('i1'), url: '/api/imports/i1', method: 'GET' },
       { run: () => importsApi.commitImport('i1'), url: '/api/imports/i1/commit', method: 'POST' },
       { run: () => vmsApi.listVmOwners(), url: '/api/vms/owners', method: 'GET' },
       { run: () => settingsApi.getDropdownOptions(), url: '/api/settings/options', method: 'GET' },
@@ -339,7 +410,6 @@ describe('api client methods', () => {
       { run: () => clustersApi.updateCluster('c1', { name: 'c2' }), url: '/api/clusters/c1', method: 'PATCH' },
       { run: () => clustersApi.deleteCluster('c1'), url: '/api/clusters/c1', method: 'DELETE' },
       { run: () => clustersApi.addNode('c1', { name: 'n1' }), url: '/api/clusters/c1/nodes', method: 'POST' },
-      { run: () => clustersApi.updateNode('c1', 'n1', { name: 'n2' }), url: '/api/clusters/c1/nodes/n1', method: 'PATCH' },
       { run: () => clustersApi.deleteNode('c1', 'n1'), url: '/api/clusters/c1/nodes/n1', method: 'DELETE' },
       { run: () => dashboardApi.getDashboard(), url: '/api/dashboard', method: 'GET' },
       { run: () => dashboardApi.getReportSummary(), url: '/api/reports/summary', method: 'GET' },
@@ -349,13 +419,6 @@ describe('api client methods', () => {
       { run: () => vmsApi.listVmNodes(), url: '/api/vms/nodes', method: 'GET' },
       { run: () => vmsApi.listVmApplications(), url: '/api/vms/applications', method: 'GET' },
       { run: () => vmsApi.listVmTags(), url: '/api/vms/tags', method: 'GET' },
-      { run: () => vmsApi.listDisks('v1'), url: '/api/vms/v1/disks', method: 'GET' },
-      { run: () => vmsApi.addDisk('v1', { disk_name: 'disk1', size_gb: 10, storage_name: null, storage_type: null, sort_order: 0 }), url: '/api/vms/v1/disks', method: 'POST' },
-      { run: () => vmsApi.deleteDisk('v1', 'd1'), url: '/api/vms/v1/disks/d1', method: 'DELETE' },
-      { run: () => vmsApi.listNetworks('v1'), url: '/api/vms/v1/networks', method: 'GET' },
-      { run: () => vmsApi.addNetwork('v1', { ip_address: '10.0.0.1', role: 'private', sort_order: 0 }), url: '/api/vms/v1/networks', method: 'POST' },
-      { run: () => vmsApi.deleteNetwork('v1', 'n1'), url: '/api/vms/v1/networks/n1', method: 'DELETE' },
-      { run: () => vmsApi.listApplications('v1'), url: '/api/vms/v1/applications', method: 'GET' },
       { run: () => vmsApi.addApplication('v1', { app_name: 'app', app_owner: null, description: null }), url: '/api/vms/v1/applications', method: 'POST' },
       { run: () => vmsApi.deleteApplication('v1', 'a1'), url: '/api/vms/v1/applications/a1', method: 'DELETE' },
       { run: () => vmsApi.getAuditLog('v1'), url: '/api/vms/v1/audit?limit=50', method: 'GET' },

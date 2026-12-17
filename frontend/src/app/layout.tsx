@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
 import { ReactNode } from 'react';
 import { Geist, Geist_Mono } from 'next/font/google';
 import { connection } from 'next/server';
@@ -17,6 +18,7 @@ export const viewport: Viewport = { width: 'device-width', initialScale: 1, view
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   await connection();
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
   const csrfCookieName = process.env.CSRF_COOKIE_NAME ?? 'inventorymgr_csrf';
   return (
     <html lang="en" data-scroll-behavior="smooth" className={`${sans.variable} ${mono.variable}`} suppressHydrationWarning>
@@ -24,7 +26,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <meta name="inventorymgr-csrf-cookie" content={csrfCookieName} />
       </head>
       <body>
-        <script id="theme-init" src="/theme-init.js" />
+        <script id="theme-init" src="/theme-init.js" nonce={nonce} />
         <Providers>{children}</Providers>
       </body>
     </html>

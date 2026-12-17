@@ -32,7 +32,7 @@ impl Database {
             "127.0.0.1::5432",
             "--env",
             "POSTGRES_HOST_AUTH_METHOD=trust",
-            "docker.io/library/postgres:17-bookworm@sha256:858bb5e98eed02eb8cafbcdc007f9a65d1b613972028944a8ec2133ccaf80d27",
+            "docker.io/library/postgres:18-trixie@sha256:32f5fdbf4d27ebe0d4552313126a593400f40b21bff207e43617b2305838bce3",
         ]);
         let database = Self(name);
         let binding = Self::command(&["port", &database.0, "5432/tcp"]);
@@ -61,7 +61,7 @@ impl Database {
             settings: Arc::new(Settings {
                 app_env: "test".into(),
                 database_url: url,
-                jwt_secret: "sorting-regression-fixture-key-not-production".into(),
+                jwt_secret: "sorting-regression-fixture-key-not-production".into(), encryption_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".into(),
                 session_cookie_name: "session".into(),
                 csrf_cookie_name: "csrf".into(),
                 secure_cookies: false,
