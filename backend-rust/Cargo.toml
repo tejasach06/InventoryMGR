@@ -24,7 +24,7 @@ hex = "~0.4.3"
 dotenvy = "~0.15.7"
 tracing = "~0.1.44"
 tracing-subscriber = { version = "~0.3.23", features = ["env-filter"] }
-rust_xlsxwriter = "~0.100.0"
+rust_xlsxwriter = "~0.106.0"
 csv = "~1.4.0"
 url = "~2.5.8"
 rustls = { version = "~0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
