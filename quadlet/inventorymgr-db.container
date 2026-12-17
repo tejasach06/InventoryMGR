@@ -3,7 +3,7 @@ Description=InventoryMGR PostgreSQL database
 
 [Container]
 ContainerName=inventorymgr-db
-Image=localhost/inventorymgr-postgres:latest
+Image=ghcr.io/tejasach06/inventorymgr-postgres:v0.2.0@sha256:10aa8e37865240cbe92cd45fbd1ec6b2eaace1504618afac0fbfaace63330acd
 Network=inventorymgr-db.network
 Volume=inventorymgr-pgdata.volume:/var/lib/postgresql/data
 Environment=POSTGRES_USER=inventorymgr

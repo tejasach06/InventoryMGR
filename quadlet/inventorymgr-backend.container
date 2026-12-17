@@ -5,7 +5,9 @@ Requires=inventorymgr-db.service
 
 [Container]
 ContainerName=inventorymgr-backend
-Image=localhost/inventorymgr-backend:latest
+Image=ghcr.io/tejasach06/inventorymgr-backend:v0.2.0@sha256:24005bba91d36f05467e621474ec95e8d9ace7844f074411f8f5e8d5ffd285ff
+# The release frontend image is built to call http://backend:8000.
+NetworkAlias=backend
 Network=inventorymgr.network
 Network=inventorymgr-db.network
 PublishPort=127.0.0.1:8000:8000

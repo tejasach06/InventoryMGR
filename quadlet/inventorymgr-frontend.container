@@ -5,7 +5,7 @@ Requires=inventorymgr-backend.service
 
 [Container]
 ContainerName=inventorymgr-frontend
-Image=localhost/inventorymgr-frontend:latest
+Image=ghcr.io/tejasach06/inventorymgr-frontend:v0.2.0@sha256:ca4a5c5baeeb9fad61ccef79a6432b817f1827154e9d4ad96660d3ec5a08dec7
 Network=inventorymgr.network
 PublishPort=127.0.0.1:3000:3000
 DropCapability=ALL

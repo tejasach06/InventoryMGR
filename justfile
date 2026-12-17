@@ -116,7 +116,7 @@ quadlet-secrets:
 
 up: env
 	mkdir -p backups && chmod 700 backups
-	podman compose up -d --build
+	POSTGRES_IMAGE=localhost/inventorymgr-postgres:dev BACKEND_IMAGE=localhost/inventorymgr-backend:dev FRONTEND_IMAGE=localhost/inventorymgr-frontend:dev podman compose up -d --build
 	@echo "frontend: http://${BIND_ADDR:-127.0.0.1}:${FRONTEND_PORT:-3000}  api: http://${BIND_ADDR:-127.0.0.1}:${BACKEND_PORT:-8000}/api/health"
 
 down:

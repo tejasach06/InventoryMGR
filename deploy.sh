@@ -15,5 +15,7 @@ if [ "${APP_ENV:-}" != "production" ] && grep -Eq '^[[:space:]]*APP_ENV=developm
     exit 1
 fi
 export APP_ENV="${APP_ENV:-production}"
-podman compose up -d --build
+# Runs the release images pinned by digest in docker-compose.yml; bump the digests to deploy a new release.
+podman compose pull
+podman compose up -d --no-build
 podman compose ps
