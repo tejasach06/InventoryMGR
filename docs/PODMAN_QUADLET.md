@@ -114,8 +114,8 @@ Use Quadlet for a systemd-managed host deployment with secrets and
 
 ## Deployment verification
 
-The automated Quadlet check ran on the Aspire host, which is decommissioned, so
-the checked-in units have no automated deployment check now. `just test-deploy`
-verifies the Compose stack on the local Podman; see
-[the runbook](./RUNBOOK.md#deployment-verification). Verify Quadlet changes by
-hand on a systemd host before relying on them.
+`just test-deploy quadlet` verifies the checked-in units on this machine's
+rootless Podman under the user's systemd (Linux only; needs a login session or
+lingering). It needs ports 3000 and 8000 free and no existing `inventorymgr*`
+containers, secrets, units or volumes. `just test-deploy all` runs Compose, then
+Quadlet. See [the runbook](./RUNBOOK.md#deployment-verification).

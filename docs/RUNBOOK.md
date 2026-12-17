@@ -309,11 +309,17 @@ It never falls back to the application's `DATABASE_URL`.
 Run from the repository root on any machine with Podman (including Windows with Git Bash):
 
 ```bash
-just test-deploy                          # same as: bash tools/verify-deployment.sh local
+just test-deploy                          # same as: bash tools/verify-deployment.sh local compose
+just test-deploy quadlet                  # Linux: the checked-in Quadlet units under user systemd
+just test-deploy all                      # Compose, then Quadlet
 ```
 
-It builds the PostgreSQL and backend images, then verifies the Compose stack on
-this machine's Podman. There is no SSH, no remote host and no frontend image.
+Compose mode builds the PostgreSQL and backend images, then verifies the Compose
+stack on this machine's Podman. There is no SSH, no remote host and no frontend
+image. Quadlet mode also builds the frontend image, installs the units into
+`~/.config/containers/systemd`, starts them with `systemctl --user`, and removes
+them afterwards. It needs rootless Podman, a user systemd manager, and free ports
+3000 and 8000.
 The earlier Aspire host is decommissioned, and the `compose`, `quadlet` and
 `all` modes now refuse to run. Quadlet units are no longer covered by an
 automated check.
