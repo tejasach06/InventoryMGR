@@ -51,5 +51,7 @@ jobs:
           echo "$GH_TOKEN" | podman login ghcr.io -u "$GH_ACTOR" --password-stdin
           for t in "${tags[@]}"; do
             podman tag "$image:${tags[0]}" "$image:$t"
-            podman push "$image:$t"
+            podman push --digestfile "$RUNNER_TEMP/digest" "$image:$t"
           done
+          # Record the pushed digest per tag; Compose and Quadlet pin these.
+          printf '| `%s` | `%s` | `%s` |\n' "$image" "${tags[*]}" "$(cat "$RUNNER_TEMP/digest")" >> "$GITHUB_STEP_SUMMARY"
