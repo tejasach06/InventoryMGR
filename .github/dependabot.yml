@@ -1,28 +1,41 @@
 version: 2
 updates:
+  # One grouped PR per directory per week instead of one PR per dependency.
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    groups:
+      frontend-npm:
+        patterns: ["*"]
 
   - package-ecosystem: "cargo"
     directory: "/backend-rust"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    groups:
+      backend-cargo:
+        patterns: ["*"]
 
   - package-ecosystem: "cargo"
     directory: "/tools/parity"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    groups:
+      parity-cargo:
+        patterns: ["*"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns: ["*"]
 
   - package-ecosystem: "docker"
     directories:
