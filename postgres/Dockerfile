@@ -6,7 +6,7 @@
 # CVE-2026-97049, CVE-2026-97053). libxml2 (>= 2.13.9-r5), OpenSSL runtime libraries and
 # busybox/busybox-binsh/ssl_client (>= 1.37.0-r32, CVE-2026-140044) are
 # floor-pinned for security fixes.
-FROM docker.io/library/golang:1.26.12-trixie@sha256:d4ca7b1da911392371dfaa6475e733b7a6426da36ab8d28ccc7b0899c8191cf9 AS gosu
+FROM docker.io/library/golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS gosu
 # tianon/gosu tag 1.20
 ARG GOSU_COMMIT=29b939aa5bd4dc588af765b8248f6e39150d2565
 WORKDIR /src
@@ -22,7 +22,7 @@ RUN git init -q . \
     && /gosu --version \
     && /gosu nobody id
 
-FROM docker.io/library/postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+FROM docker.io/library/postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
 RUN apk add --no-cache \
     'libxml2>=2.13.9-r5' \
     'libcrypto3>=3.5.9-r1' \
