@@ -1,4 +1,4 @@
-FROM docker.io/library/rust:1.100.0-alpine@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33 AS build
+FROM docker.io/library/rust:1.100.1-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS build
 WORKDIR /build
 RUN apk add --no-cache musl-dev
 COPY Cargo.toml Cargo.lock ./
@@ -7,7 +7,7 @@ COPY src ./src
 COPY migrations ./migrations
 RUN cargo build --release --locked --jobs 1
 
-FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 RUN apk upgrade --no-cache \
     && apk add --no-cache postgresql18-client curl ca-certificates \
     && adduser -D -u 1000 -s /sbin/nologin appuser \
